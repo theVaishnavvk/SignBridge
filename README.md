@@ -24,8 +24,8 @@ SignBridge removes the communication barrier in job interviews between Deaf/Hard
 |:---:|---|---|:---:|
 | **1** | **Environment Setup** | Python 3.12 venv, Node 23, PostgreSQL 18, Git, FastAPI + Vite React apps | **✅ Completed** |
 | **2** | **Database Schema** | 12 MVP PostgreSQL tables (Users, Candidates, Interviewers, Interviews, Transcripts, Predictions, Sign Classes, etc.) + Seed data | **✅ Completed** |
-| **3** | **Backend Core** | FastAPI endpoints: Auth (JWT), User Profiles, Interview Scheduling, Transcript APIs | ⏳ **Next Phase** |
-| **4** | **Frontend Core** | Candidate & Interviewer dashboards, login, room UI shell | ⏳ Planned |
+| **3** | **Backend Core** | FastAPI endpoints: Auth (JWT + Bcrypt), User Profiles, Interview Scheduling, Transcript APIs | **✅ Completed** |
+| **4** | **Frontend Core** | Candidate & Interviewer dashboards, login, room UI shell | ⏳ **Next Phase** |
 | **5** | **Integration** | End-to-end data flow: UI $\leftrightarrow$ FastAPI $\leftrightarrow$ PostgreSQL | ⏳ Planned |
 | **6** | **WebRTC Video** | 1:1 real-time peer video & audio connection | ⏳ Planned |
 | **7** | **AI — Isolated Signs** | MediaPipe landmark pipeline + ISL classifier + confidence scores | ⏳ Planned |
@@ -35,21 +35,30 @@ SignBridge removes the communication barrier in job interviews between Deaf/Hard
 
 ---
 
-## 📊 Database Schema (Slide 16 ER Diagram & PRD Section 7)
+## 🔌 Phase 3 Core API Endpoints
 
-Phase 2 established all 12 core tables:
-1. `users` — Base authentication & role management (`candidate`, `interviewer`, `admin`).
-2. `admins` — Admin user profiles and privileges.
-3. `candidates` — DHH candidate profiles, skills, education, and communication preferences.
-4. `interviewers` — Interviewer professional details, company, and designation.
-5. `interviews` — Scheduled interview sessions with candidate and interviewer foreign keys.
-6. `questions` — Question repository for interviews.
-7. `interview_questions` — N:M association between interviews and questions with sequencing.
-8. `responses` — Candidate responses per interview question.
-9. `transcripts` — Timestamped conversation logs by speaker (`candidate`, `interviewer`, `system`).
-10. `predictions` — Real-time AI prediction logs linked to transcripts with confidence scores.
-11. `sign_classes` — Supported ISL vocabulary classes (`HELLO`, `THANK_YOU`, `YES`, `NO`, etc.).
-12. `model_versions` — Machine learning model registry and tracking metadata.
+### Authentication & Profiles (`/api/auth`, `/api/users`)
+- `POST /api/auth/register` — Registers candidate, interviewer, or admin with hashed passwords and linked role profile.
+- `POST /api/auth/login` — Verifies credentials and generates signed JWT token.
+- `GET /api/auth/me` — Retrieves current user profile with role credentials.
+- `GET /api/users` — Lists users, filterable by role.
+- `PUT /api/users/{id}/candidate-profile` — Updates candidate communication preference, skills, phone, education (FR-03).
+- `PUT /api/users/{id}/interviewer-profile` — Updates interviewer designation and organization.
+
+### Interview Management (`/api/interviews`)
+- `POST /api/interviews` — Schedules interview with title, candidate, date/time, and initial question set (FR-04).
+- `GET /api/interviews` — Lists interviews filtered by role and status (`scheduled`, `in_progress`, `completed`).
+- `GET /api/interviews/{id}` — Retrieves interview details and questions.
+- `PUT /api/interviews/{id}/status` — Transitions interview state.
+- `POST /api/interviews/{id}/questions` — Adds free-text question in real-time (FR-05).
+- `POST /api/interviews/{id}/responses` — Records candidate answer per question.
+
+### Transcripts & AI Predictions (`/api/transcripts`)
+- `POST /api/interviews/{id}/transcripts` — Records speech caption or candidate ISL translation with AI prediction (FR-09).
+- `GET /api/interviews/{id}/transcripts` — Retrieves chronological conversation log.
+- `POST /api/transcripts/{id}/predictions` — Logs prediction with confidence score (FR-10).
+- `GET /api/sign-classes` — Lists supported Indian Sign Language vocabulary classes.
+- `GET /api/model-versions` — Lists registered AI models.
 
 ---
 
@@ -60,37 +69,40 @@ Signbridge/
 ├── backend/
 │   ├── app/
 │   │   ├── __init__.py
-│   │   ├── main.py              # FastAPI application entry point
-│   │   ├── core/
-│   │   │   ├── config.py        # Pydantic environment settings
-│   │   │   └── database.py      # SQLAlchemy engine, session & init_db
-│   │   ├── models/              # 12 SQLAlchemy ORM entities
+│   │   ├── main.py              # FastAPI app with CORS & lifespan
+│   │   ├── api/                 # Modular API Routers
 │   │   │   ├── __init__.py
-│   │   │   ├── user.py          # User, Admin, Candidate, Interviewer
-│   │   │   ├── interview.py     # Interview, Question, InterviewQuestion, Response
-│   │   │   └── transcript.py    # Transcript, Prediction, SignClass, ModelVersion
+│   │   │   ├── auth.py          # Register, Login, Me (JWT)
+│   │   │   ├── users.py         # Profiles CRUD
+│   │   │   ├── interviews.py    # Interview & Question Management
+│   │   │   └── transcripts.py   # Transcript & Prediction APIs
+│   │   ├── core/
+│   │   │   ├── config.py        # Settings & Config
+│   │   │   ├── database.py      # SQLAlchemy setup & session
+│   │   │   └── security.py      # Bcrypt hashing & JWT auth
+│   │   ├── models/              # 12 SQLAlchemy ORM models
+│   │   ├── schemas/             # Pydantic request/response schemas
 │   │   └── db/
-│   │       ├── __init__.py
-│   │       └── seed.py          # Seed script for vocabulary, profiles & test interview
+│   │       └── seed.py          # Seed script for ISL vocabulary & mock data
 │   ├── tests/
-│   │   ├── test_health.py       # API health & schema endpoint tests
-│   │   └── test_database.py     # Relational integrity, cascade delete & seed tests
-│   ├── requirements.txt         # FastAPI, SQLAlchemy, Uvicorn, PyTest, psycopg2
-│   ├── .env                     # Local environment settings
+│   │   ├── test_health.py       # Health & schema checks
+│   │   ├── test_database.py     # Relational integrity & cascade tests
+│   │   └── test_api_core.py     # Auth, Interview, & Transcript CRUD tests
+│   ├── requirements.txt
+│   ├── .env
 │   └── .env.example
 ├── frontend/
 │   ├── src/
-│   │   ├── App.jsx              # Main React dashboard & live schema inspector
-│   │   ├── main.jsx             # React DOM entry point
-│   │   └── index.css            # Tailwind CSS styling
-│   ├── index.html
+│   │   ├── App.jsx              # Status dashboard, API explorer & vocabulary catalog
+│   │   ├── main.jsx
+│   │   └── index.css
 │   ├── package.json
-│   ├── vite.config.js           # Vite dev server & API proxy config
+│   ├── vite.config.js
 │   └── tailwind.config.js
 ├── scripts/
-│   ├── run_backend.bat          # Starts FastAPI backend on port 8000
-│   ├── run_frontend.bat         # Starts Vite dev server on port 3000
-│   └── run_all.bat              # Launches both services simultaneously
+│   ├── run_backend.bat
+│   ├── run_frontend.bat
+│   └── run_all.bat
 ├── .editorconfig
 ├── .gitignore
 └── README.md
@@ -101,23 +113,15 @@ Signbridge/
 ## ⚡ Quick Start
 
 ### 1. Launch Full Development Environment
-Double-click or run from terminal:
 ```cmd
 scripts\run_all.bat
 ```
 - **Frontend Web UI**: [http://localhost:3000](http://localhost:3000)
 - **FastAPI API & Docs**: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
-- **Database Schema Endpoint**: [http://127.0.0.1:8000/api/schema](http://127.0.0.1:8000/api/schema)
 
-### 2. Seed Database
-```cmd
-cd backend
-venv\Scripts\python app\db\seed.py
-```
-
-### 3. Run Backend Unit Tests
+### 2. Run All Automated Tests
 ```cmd
 cd backend
 venv\Scripts\pytest.exe
 ```
-All Phase 1 and Phase 2 test suites execute and pass with 100% coverage.
+**13 / 13 tests passing (100% success rate)**

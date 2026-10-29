@@ -2,12 +2,12 @@ from fastapi import FastAPI, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 from sqlalchemy.orm import Session
-from sqlalchemy import inspect
 from datetime import datetime, timezone
 import sys
 
 from app.core.config import settings
 from app.core.database import engine, get_db, init_db, Base
+from app.api import api_router
 import app.models  # register all models
 
 @asynccontextmanager
@@ -18,12 +18,11 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         print(f"Startup notice on init_db: {e}")
     yield
-    # Shutdown logic (if any)
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version=settings.VERSION,
-    description="SignBridge: An AI-Powered Accessible Interview Platform for Deaf and Hard-of-Hearing Individuals (Phase 1 & 2 MVP)",
+    description="SignBridge: An AI-Powered Accessible Interview Platform for Deaf and Hard-of-Hearing Individuals (Phase 1, 2 & 3 MVP)",
     lifespan=lifespan
 )
 
@@ -42,12 +41,15 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# Mount all Core API routes
+app.include_router(api_router, prefix=settings.API_V1_STR)
+
 @app.get("/")
 def read_root():
     return {
         "project": "SignBridge",
         "tagline": "AI-Powered Interview Platform for DHH Individuals",
-        "current_phase": "Phase 2: Database Schema & Migration",
+        "current_phase": "Phase 3: Backend Core",
         "status": "operational",
         "docs_url": "/docs"
     }
@@ -57,7 +59,7 @@ def health_check():
     return {
         "status": "ok",
         "service": "SignBridge FastAPI Backend",
-        "phase": "Phase 2: Database Completed",
+        "phase": "Phase 3: Backend Core Active",
         "python_version": sys.version.split()[0],
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "database_target": {
@@ -91,7 +93,7 @@ def get_schema_info():
     return {
         "total_tables": len(tables_info),
         "tables": tables_info,
-        "phase": "Phase 2 (Database Schema Verified)",
+        "phase": "Phase 3 (Backend Core + DB Schema)",
         "source": "Slide 16 ER Diagram & PRD Sec. 7"
     }
 
@@ -105,7 +107,7 @@ def project_info():
         "phases": {
             "1": "Environment Setup (Python, Node, PostgreSQL, Git, Vite + FastAPI) [DONE]",
             "2": "Database Schema (PostgreSQL 12 MVP tables) [DONE]",
-            "3": "Backend Core (FastAPI Auth, Interviews, Transcripts CRUD) [NEXT]",
+            "3": "Backend Core (FastAPI Auth, Interviews, Transcripts CRUD) [ACTIVE]",
             "4": "Frontend Core (Dashboards & Interview Room UI)",
             "5": "Integration (Frontend + Backend + DB end-to-end)",
             "6": "WebRTC Video (1:1 Video Connection)",

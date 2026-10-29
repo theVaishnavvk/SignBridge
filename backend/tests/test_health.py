@@ -10,7 +10,7 @@ def test_health_check():
     data = health_check()
     assert data["status"] == "ok"
     assert "SignBridge" in data["service"]
-    assert "Phase 2" in data["phase"]
+    assert "Phase 3" in data["phase"]
 
 def test_project_info():
     data = project_info()
@@ -18,7 +18,7 @@ def test_project_info():
     assert data["group"] == 7
     assert "Akash VG" in data["team"]
     assert "Vaishnav Kesavan" in data["team"]
-    assert "2" in data["phases"]
+    assert "3" in data["phases"]
 
 def test_get_schema_info():
     data = get_schema_info()
