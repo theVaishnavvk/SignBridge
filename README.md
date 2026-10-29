@@ -25,8 +25,8 @@ SignBridge removes the communication barrier in job interviews between Deaf/Hard
 | **1** | **Environment Setup** | Python 3.12 venv, Node 23, PostgreSQL 18, Git, FastAPI + Vite React apps | **✅ Completed** |
 | **2** | **Database Schema** | 12 MVP PostgreSQL tables (Users, Candidates, Interviewers, Interviews, Transcripts, Predictions, Sign Classes, etc.) + Seed data | **✅ Completed** |
 | **3** | **Backend Core** | FastAPI endpoints: Auth (JWT + Bcrypt), User Profiles, Interview Scheduling, Transcript APIs | **✅ Completed** |
-| **4** | **Frontend Core** | Candidate & Interviewer dashboards, login, room UI shell | ⏳ **Next Phase** |
-| **5** | **Integration** | End-to-end data flow: UI $\leftrightarrow$ FastAPI $\leftrightarrow$ PostgreSQL | ⏳ Planned |
+| **4** | **Frontend Core** | Candidate & Interviewer dashboards, login, interview room shell (dual video + captions + confidence % + live transcript) | **✅ Completed** |
+| **5** | **Full Integration** | End-to-end interview scheduling and persistent DB flow | ⏳ **Next Phase** |
 | **6** | **WebRTC Video** | 1:1 real-time peer video & audio connection | ⏳ Planned |
 | **7** | **AI — Isolated Signs** | MediaPipe landmark pipeline + ISL classifier + confidence scores | ⏳ Planned |
 | **8** | **Bidirectional Comms** | Speech-to-caption (STT) + Sign prediction to TTS | ⏳ Planned |
@@ -35,30 +35,30 @@ SignBridge removes the communication barrier in job interviews between Deaf/Hard
 
 ---
 
-## 🔌 Phase 3 Core API Endpoints
+## 💻 Frontend Views (Phase 4)
 
-### Authentication & Profiles (`/api/auth`, `/api/users`)
-- `POST /api/auth/register` — Registers candidate, interviewer, or admin with hashed passwords and linked role profile.
-- `POST /api/auth/login` — Verifies credentials and generates signed JWT token.
-- `GET /api/auth/me` — Retrieves current user profile with role credentials.
-- `GET /api/users` — Lists users, filterable by role.
-- `PUT /api/users/{id}/candidate-profile` — Updates candidate communication preference, skills, phone, education (FR-03).
-- `PUT /api/users/{id}/interviewer-profile` — Updates interviewer designation and organization.
-
-### Interview Management (`/api/interviews`)
-- `POST /api/interviews` — Schedules interview with title, candidate, date/time, and initial question set (FR-04).
-- `GET /api/interviews` — Lists interviews filtered by role and status (`scheduled`, `in_progress`, `completed`).
-- `GET /api/interviews/{id}` — Retrieves interview details and questions.
-- `PUT /api/interviews/{id}/status` — Transitions interview state.
-- `POST /api/interviews/{id}/questions` — Adds free-text question in real-time (FR-05).
-- `POST /api/interviews/{id}/responses` — Records candidate answer per question.
-
-### Transcripts & AI Predictions (`/api/transcripts`)
-- `POST /api/interviews/{id}/transcripts` — Records speech caption or candidate ISL translation with AI prediction (FR-09).
-- `GET /api/interviews/{id}/transcripts` — Retrieves chronological conversation log.
-- `POST /api/transcripts/{id}/predictions` — Logs prediction with confidence score (FR-10).
-- `GET /api/sign-classes` — Lists supported Indian Sign Language vocabulary classes.
-- `GET /api/model-versions` — Lists registered AI models.
+1. **Authentication Modal ([`AuthModal.jsx`](file:///d:/Signbridge/frontend/src/components/AuthModal.jsx))**:
+   - Tabbed Login & Registration with role selection (`candidate` vs `interviewer`).
+   - One-Click Demo Credentials for rapid testing:
+     - **Candidate**: `candidate@example.com` (Rahul Sharma — ISL signer)
+     - **Interviewer**: `interviewer@techcorp.com` (Dr. Priya Menon — Technical Hiring Lead)
+2. **Candidate Dashboard ([`CandidateDashboard.jsx`](file:///d:/Signbridge/frontend/src/components/CandidateDashboard.jsx))**:
+   - Profile management: preferred mode (`ISL`, `Text`, `Both`), skills, phone, education (FR-03).
+   - Upcoming scheduled interviews list with direct **"Enter Interview Room"** button.
+   - Completed interviews list with **"View Transcript"** access.
+3. **Interviewer Dashboard ([`InterviewerDashboard.jsx`](file:///d:/Signbridge/frontend/src/components/InterviewerDashboard.jsx))**:
+   - Organization and designation credentials.
+   - **"Schedule New Interview" Modal (FR-04, FR-05)**: Select candidate, set date/time, duration, and dynamic question bank.
+   - Active interview sessions with **"Launch Interview Room"** button.
+4. **Accessible Interview Room ([`InterviewRoom.jsx`](file:///d:/Signbridge/frontend/src/components/InterviewRoom.jsx))**:
+   - Dual video panes (Candidate pane + Interviewer pane) with camera/mic hardware toggles.
+   - Live Interviewer Speech-to-Text caption banner (FR-07).
+   - Live Candidate ISL Translation strip with **Confidence Score Indicator (%) and Low-Confidence Warning Flag** (FR-08, FR-10).
+   - Current question carousel for hiring panel.
+   - Interactive sign & speech simulators to preview bidirectional communication before AI pipeline integration.
+   - Real-time slide-out transcript recorder (FR-09).
+5. **Post-Interview Transcript View ([`TranscriptView.jsx`](file:///d:/Signbridge/frontend/src/components/TranscriptView.jsx))**:
+   - Chronological transcript review, speaker tags, AI confidence pills, and text file export (`.txt`).
 
 ---
 
@@ -68,32 +68,29 @@ SignBridge removes the communication barrier in job interviews between Deaf/Hard
 Signbridge/
 ├── backend/
 │   ├── app/
-│   │   ├── __init__.py
 │   │   ├── main.py              # FastAPI app with CORS & lifespan
-│   │   ├── api/                 # Modular API Routers
-│   │   │   ├── __init__.py
-│   │   │   ├── auth.py          # Register, Login, Me (JWT)
-│   │   │   ├── users.py         # Profiles CRUD
-│   │   │   ├── interviews.py    # Interview & Question Management
-│   │   │   └── transcripts.py   # Transcript & Prediction APIs
-│   │   ├── core/
-│   │   │   ├── config.py        # Settings & Config
-│   │   │   ├── database.py      # SQLAlchemy setup & session
-│   │   │   └── security.py      # Bcrypt hashing & JWT auth
+│   │   ├── api/                 # Modular API Routers (auth, users, interviews, transcripts)
+│   │   ├── core/                # Settings, database session, bcrypt & JWT security
 │   │   ├── models/              # 12 SQLAlchemy ORM models
 │   │   ├── schemas/             # Pydantic request/response schemas
-│   │   └── db/
-│   │       └── seed.py          # Seed script for ISL vocabulary & mock data
+│   │   └── db/seed.py           # Seed script for ISL vocabulary & mock data
 │   ├── tests/
 │   │   ├── test_health.py       # Health & schema checks
 │   │   ├── test_database.py     # Relational integrity & cascade tests
 │   │   └── test_api_core.py     # Auth, Interview, & Transcript CRUD tests
-│   ├── requirements.txt
-│   ├── .env
-│   └── .env.example
+│   └── requirements.txt
 ├── frontend/
 │   ├── src/
-│   │   ├── App.jsx              # Status dashboard, API explorer & vocabulary catalog
+│   │   ├── components/
+│   │   │   ├── Navbar.jsx               # Header & role switcher
+│   │   │   ├── AuthModal.jsx            # Sign in / register modal with demo buttons
+│   │   │   ├── CandidateDashboard.jsx   # Candidate portal & upcoming sessions
+│   │   │   ├── InterviewerDashboard.jsx # Interviewer portal & session scheduler
+│   │   │   ├── InterviewRoom.jsx        # Dual-video room, captions & ISL strip
+│   │   │   └── TranscriptView.jsx       # Post-interview transcript viewer & export
+│   │   ├── services/
+│   │   │   └── api.js                   # REST client for FastAPI endpoints
+│   │   ├── App.jsx                      # App root router & state manager
 │   │   ├── main.jsx
 │   │   └── index.css
 │   ├── package.json
@@ -119,7 +116,7 @@ scripts\run_all.bat
 - **Frontend Web UI**: [http://localhost:3000](http://localhost:3000)
 - **FastAPI API & Docs**: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
 
-### 2. Run All Automated Tests
+### 2. Run Automated Verification Tests
 ```cmd
 cd backend
 venv\Scripts\pytest.exe
