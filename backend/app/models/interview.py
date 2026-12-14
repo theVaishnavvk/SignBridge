@@ -1,63 +1,55 @@
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Text
+import uuid
+from datetime import datetime, timezone
+from sqlalchemy import Column, String, Integer, Text, DateTime, ForeignKey
 from sqlalchemy.orm import relationship
-from sqlalchemy.sql import func
-from app.core.database import Base
+from backend.app.database import Base
+
 
 class Interview(Base):
     __tablename__ = "interviews"
 
-    id = Column(Integer, primary_key=True, index=True)
-    candidate_id = Column(Integer, ForeignKey("candidates.id", ondelete="SET NULL"), nullable=True)
-    interviewer_id = Column(Integer, ForeignKey("interviewers.id", ondelete="SET NULL"), nullable=True)
-    title = Column(String(255), nullable=False)
-    scheduled_datetime = Column(DateTime(timezone=True), nullable=False)
-    duration_minutes = Column(Integer, default=45)
-    status = Column(String(50), default="scheduled")  # scheduled, in_progress, completed, cancelled
-    meeting_link = Column(String(255), nullable=True)
-    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    title = Column(String(200), nullable=False)
+    candidate_id = Column(String(36), ForeignKey("candidates.id", ondelete="CASCADE"), nullable=False, index=True)
+    interviewer_id = Column(String(36), ForeignKey("interviewers.id", ondelete="CASCADE"), nullable=False, index=True)
+    scheduled_start = Column(DateTime(timezone=True), nullable=False)
+    duration_minutes = Column(Integer, default=45, nullable=False)
+    # Status: 'scheduled' | 'in_progress' | 'completed' | 'cancelled'
+    status = Column(String(30), default="scheduled", nullable=False, index=True)
+    meeting_room_id = Column(String(64), unique=True, nullable=False, index=True)
+    notes = Column(Text, nullable=True)
+    created_at = Column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    updated_at = Column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
 
     # Relationships
     candidate = relationship("Candidate", back_populates="interviews")
     interviewer = relationship("Interviewer", back_populates="interviews")
-    interview_questions = relationship("InterviewQuestion", back_populates="interview", cascade="all, delete-orphan")
-    transcripts = relationship("Transcript", back_populates="interview", cascade="all, delete-orphan")
-    responses = relationship("Response", back_populates="interview", cascade="all, delete-orphan")
+    interview_questions = relationship(
+        "InterviewQuestion",
+        back_populates="interview",
+        cascade="all, delete-orphan",
+        order_by="InterviewQuestion.question_order",
+    )
+    transcripts = relationship(
+        "Transcript",
+        back_populates="interview",
+        cascade="all, delete-orphan",
+        order_by="Transcript.timestamp",
+    )
+    predictions = relationship(
+        "Prediction",
+        back_populates="interview",
+        cascade="all, delete-orphan",
+    )
 
     def __repr__(self):
-        return f"<Interview id={self.id} title='{self.title}' status='{self.status}'>"
-
-
-class Question(Base):
-    __tablename__ = "questions"
-
-    id = Column(Integer, primary_key=True, index=True)
-    question_text = Column(Text, nullable=False)
-    category = Column(String(100), default="General")  # Technical, Behavioral, Introduction
-    created_at = Column(DateTime(timezone=True), server_default=func.now())
-
-    interview_questions = relationship("InterviewQuestion", back_populates="question")
-    responses = relationship("Response", back_populates="question")
-
-
-class InterviewQuestion(Base):
-    __tablename__ = "interview_questions"
-
-    interview_id = Column(Integer, ForeignKey("interviews.id", ondelete="CASCADE"), primary_key=True)
-    question_id = Column(Integer, ForeignKey("questions.id", ondelete="CASCADE"), primary_key=True)
-    sequence_no = Column(Integer, default=1)
-
-    interview = relationship("Interview", back_populates="interview_questions")
-    question = relationship("Question", back_populates="interview_questions")
-
-
-class Response(Base):
-    __tablename__ = "responses"
-
-    id = Column(Integer, primary_key=True, index=True)
-    interview_id = Column(Integer, ForeignKey("interviews.id", ondelete="CASCADE"), nullable=False)
-    question_id = Column(Integer, ForeignKey("questions.id", ondelete="CASCADE"), nullable=False)
-    response_text = Column(Text, nullable=False)
-    created_at = Column(DateTime(timezone=True), server_default=func.now())
-
-    interview = relationship("Interview", back_populates="responses")
-    question = relationship("Question", back_populates="responses")
+        return f"<Interview {self.title} status={self.status}>"

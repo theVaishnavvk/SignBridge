@@ -1,116 +1,146 @@
+import logging
+from datetime import timedelta
 from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 
-from app.core.database import get_db
-from app.core.security import get_password_hash, verify_password, create_access_token, get_current_user
-from app.models.user import User, Admin, Candidate, Interviewer
-from app.schemas.user import UserCreate, UserLogin, Token, UserResponse
+from backend.app.database import get_db
+from backend.app.config import get_settings
+from backend.app.models.user import User
+from backend.app.models.candidate import Candidate
+from backend.app.models.interviewer import Interviewer
+from backend.app.schemas.user import UserCreate, UserLogin, UserResponse, TokenResponse
+from backend.app.core.security import (
+    hash_password,
+    verify_password,
+    create_access_token,
+    get_current_user,
+)
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["Authentication"])
+settings = get_settings()
 
-@router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
+
+@router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
 def register(user_in: UserCreate, db: Session = Depends(get_db)):
-    """FR-01 Registration: Registers a new candidate, interviewer, or admin."""
-    # Check if user already exists
-    existing_user = db.query(User).filter(User.email == user_in.email).first()
-    if existing_user:
+    """
+    FR-01: Register a new user (candidate, interviewer, admin) with hashed password
+    and automatic candidate/interviewer profile creation.
+    """
+    existing = db.query(User).filter(User.email == user_in.email).first()
+    if existing:
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="A user with this email address already exists."
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"User with email '{user_in.email}' already exists",
         )
 
-    role = user_in.role.lower()
-    if role not in ["candidate", "interviewer", "admin"]:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Role must be candidate, interviewer, or admin."
-        )
-
-    # Create user record
-    hashed_pwd = get_password_hash(user_in.password)
-    user = User(
-        name=user_in.name,
+    # Create User
+    new_user = User(
         email=user_in.email,
-        password_hash=hashed_pwd,
-        role=role,
-        is_active=True
+        password_hash=hash_password(user_in.password),
+        full_name=user_in.full_name,
+        role=user_in.role,
+        is_active=user_in.is_active,
     )
-    db.add(user)
-    db.flush()
+    db.add(new_user)
+    db.commit()
+    db.refresh(new_user)
 
     # Create role-specific profile
-    if role == "candidate":
-        cand_profile = Candidate(
-            user_id=user.id,
-            skills=user_in.skills or "ISL, Communication",
-            preferred_mode=user_in.preferred_mode or "ISL"
+    if user_in.role == "candidate":
+        candidate_profile = Candidate(
+            user_id=new_user.id,
+            phone=user_in.phone,
+            education=user_in.education,
+            skills=user_in.skills,
+            resume_url=user_in.resume_url,
+            preferred_communication_mode=user_in.preferred_communication_mode or "isl",
         )
-        db.add(cand_profile)
-    elif role == "interviewer":
-        intrv_profile = Interviewer(
-            user_id=user.id,
-            organization=user_in.organization or "SignBridge Partner Org",
-            designation=user_in.designation or "Technical Interviewer"
+        db.add(candidate_profile)
+        db.commit()
+    elif user_in.role == "interviewer":
+        interviewer_profile = Interviewer(
+            user_id=new_user.id,
+            department=user_in.department or "Engineering",
+            designation=user_in.designation or "Interviewer",
         )
-        db.add(intrv_profile)
-    elif role == "admin":
-        adm_profile = Admin(
-            user_id=user.id,
-            permissions="superadmin"
-        )
-        db.add(adm_profile)
+        db.add(interviewer_profile)
+        db.commit()
 
-    db.commit()
-    db.refresh(user)
-    return user
+    # Generate JWT
+    token = create_access_token({
+        "sub": new_user.id,
+        "email": new_user.email,
+        "role": new_user.role,
+    })
 
-@router.post("/login", response_model=Token)
-def login(login_data: UserLogin, db: Session = Depends(get_db)):
-    """FR-02 Auth: Validates credentials and returns JWT token."""
-    user = db.query(User).filter(User.email == login_data.email).first()
-    if not user or not verify_password(login_data.password, user.password_hash):
+    return TokenResponse(
+        access_token=token,
+        token_type="bearer",
+        user=UserResponse.model_validate(new_user),
+    )
+
+
+@router.post("/login", response_model=TokenResponse)
+def login(credentials: UserLogin, db: Session = Depends(get_db)):
+    """
+    FR-02: Authenticate user via email and password, returning JWT access token.
+    """
+    user = db.query(User).filter(User.email == credentials.email).first()
+    if not user or not verify_password(credentials.password, user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect email or password.",
+            detail="Invalid email or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
     if not user.is_active:
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Inactive user account."
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account is inactive. Please contact administrator.",
         )
 
-    access_token = create_access_token(subject=user.id, role=user.role)
-    return Token(
-        access_token=access_token,
+    token = create_access_token({
+        "sub": user.id,
+        "email": user.email,
+        "role": user.role,
+    })
+
+    return TokenResponse(
+        access_token=token,
         token_type="bearer",
-        role=user.role,
-        user_id=user.id,
-        name=user.name
+        user=UserResponse.model_validate(user),
     )
 
-@router.post("/token", response_model=Token)
-def login_for_access_token(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
-    """OAuth2 compatible token login for FastAPI docs."""
-    user = db.query(User).filter(User.email == form_data.username).first()
-    if not user or not verify_password(form_data.password, user.password_hash):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect username or password.",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    access_token = create_access_token(subject=user.id, role=user.role)
-    return Token(
-        access_token=access_token,
-        token_type="bearer",
-        role=user.role,
-        user_id=user.id,
-        name=user.name
-    )
 
-@router.get("/me", response_model=UserResponse)
-def get_me(current_user: User = Depends(get_current_user)):
-    """Returns currently authenticated user profile."""
-    return current_user
+@router.get("/me", tags=["Authentication"])
+def get_current_user_profile(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    FR-02 & FR-03: Return profile and role data of the currently authenticated user.
+    """
+    profile_data = None
+    if current_user.role == "candidate" and current_user.candidate_profile:
+        cp = current_user.candidate_profile
+        profile_data = {
+            "candidate_id": cp.id,
+            "phone": cp.phone,
+            "education": cp.education,
+            "skills": cp.skills,
+            "resume_url": cp.resume_url,
+            "preferred_communication_mode": cp.preferred_communication_mode,
+        }
+    elif current_user.role == "interviewer" and current_user.interviewer_profile:
+        ip = current_user.interviewer_profile
+        profile_data = {
+            "interviewer_id": ip.id,
+            "department": ip.department,
+            "designation": ip.designation,
+        }
+
+    return {
+        "user": UserResponse.model_validate(current_user),
+        "profile": profile_data,
+    }

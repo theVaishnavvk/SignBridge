@@ -1,101 +1,158 @@
+from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
-from typing import List, Optional
 
-from app.core.database import get_db
-from app.core.security import get_current_user, require_role
-from app.models.user import User, Candidate, Interviewer
-from app.schemas.user import (
-    UserResponse,
-    CandidateProfileResponse, CandidateProfileUpdate,
-    InterviewerProfileResponse, InterviewerProfileUpdate
-)
+from backend.app.database import get_db
+from backend.app.models.user import User
+from backend.app.models.candidate import Candidate
+from backend.app.models.interviewer import Interviewer
+from backend.app.schemas.user import UserResponse, UserUpdate
+from backend.app.schemas.candidate import CandidateResponse, CandidateUpdate
+from backend.app.schemas.interviewer import InterviewerResponse, InterviewerUpdate
+from backend.app.core.security import hash_password
 
-router = APIRouter(prefix="/users", tags=["User Management"])
+router = APIRouter(tags=["Users & Profiles"])
 
-@router.get("", response_model=List[UserResponse])
-def list_users(
-    role: Optional[str] = None,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
-):
-    """Retrieve users list, optionally filtered by role."""
-    query = db.query(User).filter(User.is_active == True)
+
+@router.get("/users", response_model=List[UserResponse])
+def list_users(role: Optional[str] = None, db: Session = Depends(get_db)):
+    """List registered users with optional role filtering (candidate, interviewer, admin)."""
+    query = db.query(User)
     if role:
-        query = query.filter(User.role == role.lower())
+        query = query.filter(User.role == role)
     return query.all()
 
-@router.get("/candidates", response_model=List[CandidateProfileResponse])
-def list_candidates(
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
-):
-    """Retrieve all candidate profiles."""
-    return db.query(Candidate).all()
 
-@router.get("/interviewers", response_model=List[InterviewerProfileResponse])
-def list_interviewers(
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
-):
-    """Retrieve all interviewer profiles."""
-    return db.query(Interviewer).all()
-
-@router.get("/{user_id}", response_model=UserResponse)
-def get_user_details(
-    user_id: int,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
-):
-    """Get detailed profile for a specific user."""
+@router.get("/users/{user_id}", response_model=UserResponse)
+def get_user_by_id(user_id: str, db: Session = Depends(get_db)):
+    """Retrieve user details by unique User ID."""
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"User with ID '{user_id}' not found",
+        )
     return user
 
-@router.put("/{user_id}/candidate-profile", response_model=CandidateProfileResponse)
-def update_candidate_profile(
-    user_id: int,
-    profile_in: CandidateProfileUpdate,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
-):
-    """FR-03 Candidate profile: Update candidate profile info."""
-    # Only allow the user themselves or an admin to update
-    if current_user.id != user_id and current_user.role != "admin":
-        raise HTTPException(status_code=403, detail="Not authorized to update this profile.")
 
-    cand = db.query(Candidate).filter(Candidate.user_id == user_id).first()
-    if not cand:
-        raise HTTPException(status_code=404, detail="Candidate profile not found.")
+@router.put("/users/{user_id}", response_model=UserResponse)
+def update_user(user_id: str, update_in: UserUpdate, db: Session = Depends(get_db)):
+    """Update user information (name, role, active status, password)."""
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"User with ID '{user_id}' not found",
+        )
 
-    update_data = profile_in.model_dump(exclude_unset=True)
-    for field, value in update_data.items():
-        setattr(cand, field, value)
+    if update_in.email is not None and update_in.email != user.email:
+        existing = db.query(User).filter(User.email == update_in.email).first()
+        if existing:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Email '{update_in.email}' is already in use",
+            )
+        user.email = update_in.email
 
-    db.commit()
-    db.refresh(cand)
-    return cand
-
-@router.put("/{user_id}/interviewer-profile", response_model=InterviewerProfileResponse)
-def update_interviewer_profile(
-    user_id: int,
-    profile_in: InterviewerProfileUpdate,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
-):
-    """Update interviewer profile details."""
-    if current_user.id != user_id and current_user.role != "admin":
-        raise HTTPException(status_code=403, detail="Not authorized to update this profile.")
-
-    intr = db.query(Interviewer).filter(Interviewer.user_id == user_id).first()
-    if not intr:
-        raise HTTPException(status_code=404, detail="Interviewer profile not found.")
-
-    update_data = profile_in.model_dump(exclude_unset=True)
-    for field, value in update_data.items():
-        setattr(intr, field, value)
+    if update_in.full_name is not None:
+        user.full_name = update_in.full_name
+    if update_in.role is not None:
+        user.role = update_in.role
+    if update_in.is_active is not None:
+        user.is_active = update_in.is_active
+    if update_in.password:
+        user.password_hash = hash_password(update_in.password)
 
     db.commit()
-    db.refresh(intr)
-    return intr
+    db.refresh(user)
+    return user
+
+
+@router.delete("/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_user(user_id: str, db: Session = Depends(get_db)):
+    """Delete user record and cascade attached profiles."""
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"User with ID '{user_id}' not found",
+        )
+    db.delete(user)
+    db.commit()
+    return None
+
+
+# --- Candidate Profile Endpoints ---
+
+@router.get("/candidates", response_model=List[CandidateResponse])
+def list_candidates(db: Session = Depends(get_db)):
+    """List all candidate profiles with user details."""
+    return db.query(Candidate).all()
+
+
+@router.get("/candidates/{candidate_id}", response_model=CandidateResponse)
+def get_candidate(candidate_id: str, db: Session = Depends(get_db)):
+    """Retrieve candidate profile by Candidate ID."""
+    candidate = db.query(Candidate).filter(Candidate.id == candidate_id).first()
+    if not candidate:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Candidate with ID '{candidate_id}' not found",
+        )
+    return candidate
+
+
+@router.put("/candidates/{candidate_id}", response_model=CandidateResponse)
+def update_candidate(candidate_id: str, update_in: CandidateUpdate, db: Session = Depends(get_db)):
+    """Update candidate profile details (phone, skills, resume, comm mode)."""
+    candidate = db.query(Candidate).filter(Candidate.id == candidate_id).first()
+    if not candidate:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Candidate with ID '{candidate_id}' not found",
+        )
+
+    for field, val in update_in.model_dump(exclude_unset=True).items():
+        setattr(candidate, field, val)
+
+    db.commit()
+    db.refresh(candidate)
+    return candidate
+
+
+# --- Interviewer Profile Endpoints ---
+
+@router.get("/interviewers", response_model=List[InterviewerResponse])
+def list_interviewers(db: Session = Depends(get_db)):
+    """List all interviewer profiles."""
+    return db.query(Interviewer).all()
+
+
+@router.get("/interviewers/{interviewer_id}", response_model=InterviewerResponse)
+def get_interviewer(interviewer_id: str, db: Session = Depends(get_db)):
+    """Retrieve interviewer profile by Interviewer ID."""
+    interviewer = db.query(Interviewer).filter(Interviewer.id == interviewer_id).first()
+    if not interviewer:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Interviewer with ID '{interviewer_id}' not found",
+        )
+    return interviewer
+
+
+@router.put("/interviewers/{interviewer_id}", response_model=InterviewerResponse)
+def update_interviewer(interviewer_id: str, update_in: InterviewerUpdate, db: Session = Depends(get_db)):
+    """Update interviewer profile details (department, designation)."""
+    interviewer = db.query(Interviewer).filter(Interviewer.id == interviewer_id).first()
+    if not interviewer:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Interviewer with ID '{interviewer_id}' not found",
+        )
+
+    for field, val in update_in.model_dump(exclude_unset=True).items():
+        setattr(interviewer, field, val)
+
+    db.commit()
+    db.refresh(interviewer)
+    return interviewer

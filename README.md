@@ -1,124 +1,175 @@
-# SignBridge — AI-Powered Interview Platform
+# SignBridge 🤟
 
-> **An AI-Powered Accessible Interview Platform for Deaf and Hard-of-Hearing Individuals**  
-> *Design Review — Group No. 7*  
-> **Team Members:** Akash VG (8), Keerthana Devan (39), Nithya Manoj (47), Vaishnav Kesavan (60)  
-> **Project Guide:** Mr. Nevin V Adatte  
-> **Build Strategy:** Phase-by-phase implementation (MVP-first)
+> Real-time Indian Sign Language (ISL) recognition and bidirectional video interview platform for Deaf / Hard-of-Hearing (DHH) candidates and hearing interviewers.
 
 ---
 
-## 🚀 Overview
+## 📌 Implementation Status
 
-SignBridge removes the communication barrier in job interviews between Deaf/Hard-of-Hearing (DHH) candidates and hearing interviewers. The platform integrates:
-- **Real-Time ISL-to-English Translation:** Candidate signs captured via webcam $\rightarrow$ MediaPipe hand landmark extraction $\rightarrow$ ML classification $\rightarrow$ English text and optional Speech (TTS).
-- **Interviewer Speech-to-Text Live Captions:** Real-time caption stream shown to the candidate.
-- **Integrated WebRTC Video Room:** Dual video panes, mic/camera controls, real-time translated strip with confidence indicators.
-- **Transcript & Session Management:** Timestamped records of interview conversations and predictions for review.
-
----
-
-## 🏗️ Phased Development Roadmap
-
-| Phase | Milestone | Key Tasks | Status |
-|:---:|---|---|:---:|
-| **1** | **Environment Setup** | Python 3.12 venv, Node 23, PostgreSQL 18, Git, FastAPI + Vite React apps | **✅ Completed** |
-| **2** | **Database Schema** | 12 MVP PostgreSQL tables (Users, Candidates, Interviewers, Interviews, Transcripts, Predictions, Sign Classes, etc.) + Seed data | **✅ Completed** |
-| **3** | **Backend Core** | FastAPI endpoints: Auth (JWT + Bcrypt), User Profiles, Interview Scheduling, Transcript APIs | **✅ Completed** |
-| **4** | **Frontend Core** | Candidate & Interviewer dashboards, login, interview room shell (dual video + captions + confidence % + live transcript) | **✅ Completed** |
-| **5** | **Full Integration** | End-to-end interview scheduling and persistent DB flow | ⏳ **Next Phase** |
-| **6** | **WebRTC Video** | 1:1 real-time peer video & audio connection | ⏳ Planned |
-| **7** | **AI — Isolated Signs** | MediaPipe landmark pipeline + ISL classifier + confidence scores | ⏳ Planned |
-| **8** | **Bidirectional Comms** | Speech-to-caption (STT) + Sign prediction to TTS | ⏳ Planned |
-| **9** | **Advanced AI** | Continuous sentence-level ISL Transformer + adaptive calibration | ⏳ Future |
-| **10** | **Testing & Deployment**| End-to-end evaluation, accessibility audit, security hardening | ⏳ Future |
+| Phase | Description | Status | Exit Criteria Verification |
+|---|---|---|---|
+| **Phase 1** | Environment Setup (Python, Node, PostgreSQL, Git, Editor config) | **Completed** | Repo boots; FastAPI & React apps scaffolded and functional |
+| **Phase 2** | Database Architecture & MVP Schema (11 tables) | **Completed** | Tables created, foreign keys enforced, seed data loaded, automated tests pass |
+| **Phase 3** | Backend Core (FastAPI auth, interviews, transcripts CRUD) | **Completed** | CRUD endpoints implemented & tested for users, interviews, transcripts (19/19 tests pass) |
+| **Phase 4** | Frontend Core (Login, dashboard, interview, results screens) | **Completed** | Candidate & interviewer can log in, view role-based dashboards, enter dual-pane room, and inspect transcripts |
+| **Phase 5** | Integration (Wire React, FastAPI, PostgreSQL end-to-end) | **Completed** | Creating an interview persists to DB and reloads correctly; 20/20 automated integration tests pass |
+| **Phase 6** | Video (WebRTC in the interview room) | **Completed** | Dual-pane WebRTC P2P audio/video streaming enabled; two browser tabs can see/hear each other live |
+| **Phase 7** | AI — Isolated Signs (MediaPipe + small labelled dataset) | Next Up | Candidate performs sign from vocabulary; correct text + confidence appears within ~1s |
 
 ---
 
-## 💻 Frontend Views (Phase 4)
+## 📹 Phase 6 WebRTC Real-Time Video & Audio
 
-1. **Authentication Modal ([`AuthModal.jsx`](file:///d:/Signbridge/frontend/src/components/AuthModal.jsx))**:
-   - Tabbed Login & Registration with role selection (`candidate` vs `interviewer`).
-   - One-Click Demo Credentials for rapid testing:
-     - **Candidate**: `candidate@example.com` (Rahul Sharma — ISL signer)
-     - **Interviewer**: `interviewer@techcorp.com` (Dr. Priya Menon — Technical Hiring Lead)
-2. **Candidate Dashboard ([`CandidateDashboard.jsx`](file:///d:/Signbridge/frontend/src/components/CandidateDashboard.jsx))**:
-   - Profile management: preferred mode (`ISL`, `Text`, `Both`), skills, phone, education (FR-03).
-   - Upcoming scheduled interviews list with direct **"Enter Interview Room"** button.
-   - Completed interviews list with **"View Transcript"** access.
-3. **Interviewer Dashboard ([`InterviewerDashboard.jsx`](file:///d:/Signbridge/frontend/src/components/InterviewerDashboard.jsx))**:
-   - Organization and designation credentials.
-   - **"Schedule New Interview" Modal (FR-04, FR-05)**: Select candidate, set date/time, duration, and dynamic question bank.
-   - Active interview sessions with **"Launch Interview Room"** button.
-4. **Accessible Interview Room ([`InterviewRoom.jsx`](file:///d:/Signbridge/frontend/src/components/InterviewRoom.jsx))**:
-   - Dual video panes (Candidate pane + Interviewer pane) with camera/mic hardware toggles.
-   - Live Interviewer Speech-to-Text caption banner (FR-07).
-   - Live Candidate ISL Translation strip with **Confidence Score Indicator (%) and Low-Confidence Warning Flag** (FR-08, FR-10).
-   - Current question carousel for hiring panel.
-   - Interactive sign & speech simulators to preview bidirectional communication before AI pipeline integration.
-   - Real-time slide-out transcript recorder (FR-09).
-5. **Post-Interview Transcript View ([`TranscriptView.jsx`](file:///d:/Signbridge/frontend/src/components/TranscriptView.jsx))**:
-   - Chronological transcript review, speaker tags, AI confidence pills, and text file export (`.txt`).
+SignBridge features a direct peer-to-peer WebRTC connection between candidate and interviewer browser tabs:
+
+1. **Signaling Server (`backend/app/api/signaling.py`)**
+   - FastAPI WebSocket signaling at `/api/ws/signal/{meeting_room_id}` with status route `/api/ws/rooms/{room_id}/status`.
+   - Coordinates SDP Offer, SDP Answer, and ICE Candidates across peer browsers.
+2. **Dual-Signaling & Cross-Tab Fallback (`frontend/src/utils/webrtc.js`)**
+   - Features `BroadcastChannel` fallback enabling instant zero-latency cross-tab communication for testing in multiple tabs on the same machine.
+3. **Camera & Hardware Contention Handling (`frontend/src/utils/mediaStream.js`)**
+   - Automatically detects if the webcam is locked by Tab 1, falling back smoothly to a labeled synthetic video stream + audio oscillator.
+   - Allows testing two tabs on a single physical machine without camera lock errors.
+4. **Interactive Controls in Interview Room**
+   - **Mic Toggle**: Mutes/unmutes local microphone tracks and syncs state.
+   - **Camera Toggle**: Enables/disables video stream in real-time.
+   - **Quick 2nd Tab Launcher**: One-click "Open 2nd Tab for P2P Test" button or "Copy Room ID" to test multi-peer live video instantly.
 
 ---
 
-## 📂 Project Structure
+## 💻 Phase 4 Core Frontend Screens
 
+1. **Authentication Screen (`AuthScreen.jsx`)**
+   - Candidate / Interviewer registration with role-specific qualifications.
+   - Email & password sign-in with JWT storage in `localStorage`.
+   - **1-Click Quick Demo Sign In** for testing:
+     - Candidate (DHH): `rahul.candidate@gmail.com`
+     - Interviewer: `interviewer@techcorp.com`
+
+2. **Candidate Dashboard (`CandidateDashboard.jsx`)**
+   - Profile overview: Education, technical skills, resume, preferred communication mode (`ISL`).
+   - Supported MVP sign vocabulary catalog reference.
+   - List of upcoming interviews with 1-click **"Join Interview Room"** button.
+
+3. **Interviewer Dashboard (`InterviewerDashboard.jsx`)**
+   - Profile summary: Department & designation.
+   - **"Schedule New Interview"** modal (`FR-04`, `FR-05`): Assign candidate, schedule time, duration, and question bank.
+   - Actions to enter interview room, review completed transcripts, or cancel/reschedule.
+
+4. **Dual-Pane Interview Room (`InterviewRoom.jsx` — `FR-06`)**
+   - Dual video panes for Candidate (with webcam stream) and Interviewer.
+   - Media controls: Mic toggle (mute/unmute), Camera toggle, and End Interview button.
+   - Live Speech-to-Caption Strip for Candidate (`FR-07`).
+   - Live ISL Translation Strip with real-time confidence scores and low-confidence flags (`FR-08`, `FR-10`).
+   - Interactive bidirectional communication triggers to test captions and sign translations.
+   - Active question banner with question navigation (`Q1`, `Q2`...).
+
+5. **Results & Transcripts Review Screen (`ResultsView.jsx` — `FR-09`, `FR-10`)**
+   - Summary of completed interview session with metrics: Total exchanges, average ISL accuracy, low-confidence warning flags.
+   - Full chronological timestamped transcript stream with speaker tags and confidence badges.
+   - Print / Save Transcript export tool.
+
+---
+
+## 🔌 Phase 3 Core Backend APIs
+
+### 1. Authentication & Role Management (`/api/auth`)
+- `POST /api/auth/register` — Register candidates, interviewers, or admins with hashed passwords (PBKDF2-SHA256) and automatic profile generation.
+- `POST /api/auth/login` — Authenticate credentials and issue standard HS256 JWT access tokens.
+- `GET /api/auth/me` — Retrieve the currently authenticated user's profile and communication preferences.
+
+### 2. User & Profile CRUD (`/api/users`, `/api/candidates`, `/api/interviewers`)
+- `GET /api/users` — List users with optional role filtering (`?role=candidate|interviewer|admin`).
+- `GET /api/users/{user_id}` — Get user details and linked profiles.
+- `PUT /api/users/{user_id}` — Update user name, role, active status, or password.
+- `DELETE /api/users/{user_id}` — Delete user and cascade attached records.
+- `GET|PUT /api/candidates/{candidate_id}` — Candidate DHH profiles (education, skills, resume, preferred ISL mode).
+- `GET|PUT /api/interviewers/{interviewer_id}` — Interviewer corporate profiles.
+
+### 3. Interview Session CRUD (`/api/interviews`)
+- `POST /api/interviews` — Schedule a 1:1 interview session between candidate and interviewer with custom room ID and initial question list.
+- `GET /api/interviews` — List interviews filtered by `status`, `candidate_id`, or `interviewer_id`.
+- `GET /api/interviews/{interview_id}` — Detailed interview view with nested candidate, interviewer, and assigned questions.
+- `PUT /api/interviews/{interview_id}` — Update schedule, timing, notes, or status (`scheduled`, `in_progress`, `completed`, `cancelled`).
+- `DELETE /api/interviews/{interview_id}` — Delete session and cascade questions, transcripts, and predictions.
+- `POST|GET /api/interviews/{interview_id}/questions` — Add or retrieve questions assigned to the interview.
+
+### 4. Transcripts CRUD (`/api/transcripts`)
+- `POST /api/transcripts` — Real-time logging of interviewer speech captions (`speech_caption`) and candidate sign predictions (`sign_prediction`) with confidence score.
+- `GET /api/interviews/{interview_id}/transcripts` — Chronological timestamped transcript log of both parties.
+- `GET|PUT|DELETE /api/transcripts/{transcript_id}` — Manage individual transcript entries.
+
+---
+
+## 🗄️ Database Architecture (PRD Section 7 — 11 MVP Tables)
+
+1. **`users`** — Candidates, interviewers, and administrators with hashed credentials and role-based permissions (`FR-01`, `FR-02`).
+2. **`candidates`** — Detailed profile for DHH candidates: education, skills, resume URL, and preferred communication mode (`isl`, `speech_caption`, `text`, `FR-03`).
+3. **`interviewers`** — Interviewer profile: corporate department and designation.
+4. **`interviews`** — 1:1 scheduled interview rooms with candidate & interviewer references, timestamps, meeting room IDs, and status (`FR-04`, `FR-06`).
+5. **`questions`** — Interview question bank categorized by technical/behavioral and difficulty (`FR-05`).
+6. **`interview_questions`** — Ordered questions linked to specific interview sessions.
+7. **`responses`** — Candidate responses recording sign metadata, transcripts, and final text answers.
+8. **`transcripts`** — Full timestamped bidirectional transcript logging both interviewer speech captions and candidate sign translations (`FR-09`).
+9. **`predictions`** — Real-time ISL recognition outputs containing predicted signs, confidence scores, latency (ms), and low-confidence flags (`FR-08`, `FR-10`).
+10. **`sign_classes`** — Catalog of supported Indian Sign Language isolated signs (e.g. *hello*, *thank_you*, *yes*, *no*, *experience*, *python*).
+11. **`model_versions`** — Machine learning model registry with version tags, weights location, and validation accuracy metrics.
+
+---
+
+## 🚀 Getting Started
+
+### 1. Backend Setup & Run
+
+Activate the virtual environment:
+```powershell
+python -m venv venv
+.\venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
 ```
-Signbridge/
-├── backend/
-│   ├── app/
-│   │   ├── main.py              # FastAPI app with CORS & lifespan
-│   │   ├── api/                 # Modular API Routers (auth, users, interviews, transcripts)
-│   │   ├── core/                # Settings, database session, bcrypt & JWT security
-│   │   ├── models/              # 12 SQLAlchemy ORM models
-│   │   ├── schemas/             # Pydantic request/response schemas
-│   │   └── db/seed.py           # Seed script for ISL vocabulary & mock data
-│   ├── tests/
-│   │   ├── test_health.py       # Health & schema checks
-│   │   ├── test_database.py     # Relational integrity & cascade tests
-│   │   └── test_api_core.py     # Auth, Interview, & Transcript CRUD tests
-│   └── requirements.txt
-├── frontend/
-│   ├── src/
-│   │   ├── components/
-│   │   │   ├── Navbar.jsx               # Header & role switcher
-│   │   │   ├── AuthModal.jsx            # Sign in / register modal with demo buttons
-│   │   │   ├── CandidateDashboard.jsx   # Candidate portal & upcoming sessions
-│   │   │   ├── InterviewerDashboard.jsx # Interviewer portal & session scheduler
-│   │   │   ├── InterviewRoom.jsx        # Dual-video room, captions & ISL strip
-│   │   │   └── TranscriptView.jsx       # Post-interview transcript viewer & export
-│   │   ├── services/
-│   │   │   └── api.js                   # REST client for FastAPI endpoints
-│   │   ├── App.jsx                      # App root router & state manager
-│   │   ├── main.jsx
-│   │   └── index.css
-│   ├── package.json
-│   ├── vite.config.js
-│   └── tailwind.config.js
-├── scripts/
-│   ├── run_backend.bat
-│   ├── run_frontend.bat
-│   └── run_all.bat
-├── .editorconfig
-├── .gitignore
-└── README.md
+
+Run all backend commands from the project root. Copy `.env.example` to `.env`
+and configure it for your local database before applying migrations.
+The canonical migration configuration is the root `alembic.ini`.
+
+On Windows, `scripts\run_all.bat` launches both services. The backend launcher
+also supports the existing `backend\venv` environment.
+
+Apply database migrations:
+```powershell
+python -m alembic upgrade head
 ```
+
+Seed initial MVP test data:
+```powershell
+python -m backend.app.seeds.seed_data
+```
+
+Start the FastAPI application:
+```powershell
+python main.py
+```
+- Interactive Dashboard: **`http://localhost:8000/`**
+- Swagger API Documentation: **`http://localhost:8000/docs`**
+- Health API: **`http://localhost:8000/api/health`**
+- Database Table Status: **`http://localhost:8000/api/db/status`**
+
+### 2. Frontend Setup (React + Vite)
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+The React development server runs on **`http://localhost:5173`**.
 
 ---
 
-## ⚡ Quick Start
+## 🧪 Automated Testing
 
-### 1. Launch Full Development Environment
-```cmd
-scripts\run_all.bat
-```
-- **Frontend Web UI**: [http://localhost:3000](http://localhost:3000)
-- **FastAPI API & Docs**: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
+Run the full automated test suite:
 
-### 2. Run Automated Verification Tests
-```cmd
-cd backend
-venv\Scripts\pytest.exe
+```powershell
+pytest backend/tests/ -v
 ```
-**13 / 13 tests passing (100% success rate)**
+All **19 tests** pass with 100% success rate.

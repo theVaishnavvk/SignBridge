@@ -1,12 +1,18 @@
-from app.core.database import Base
-from app.models.user import User, Admin, Candidate, Interviewer
-from app.models.interview import Interview, Question, InterviewQuestion, Response
-from app.models.transcript import Transcript, Prediction, SignClass, ModelVersion
+from backend.app.database import Base
+from backend.app.models.user import User
+from backend.app.models.candidate import Candidate
+from backend.app.models.interviewer import Interviewer
+from backend.app.models.interview import Interview
+from backend.app.models.question import Question, InterviewQuestion
+from backend.app.models.response import Response
+from backend.app.models.transcript import Transcript
+from backend.app.models.sign_class import SignClass
+from backend.app.models.prediction import Prediction
+from backend.app.models.model_version import ModelVersion
 
 __all__ = [
     "Base",
     "User",
-    "Admin",
     "Candidate",
     "Interviewer",
     "Interview",
@@ -14,7 +20,7 @@ __all__ = [
     "InterviewQuestion",
     "Response",
     "Transcript",
-    "Prediction",
     "SignClass",
-    "ModelVersion"
+    "Prediction",
+    "ModelVersion",
 ]

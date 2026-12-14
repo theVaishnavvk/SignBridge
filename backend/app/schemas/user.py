@@ -1,81 +1,49 @@
-from pydantic import BaseModel, EmailStr, ConfigDict
-from typing import Optional, List
 from datetime import datetime
+from typing import Optional, Literal
+from pydantic import BaseModel, EmailStr, ConfigDict
 
-# Profile schemas
-class CandidateProfileBase(BaseModel):
-    skills: Optional[str] = None
-    preferred_mode: Optional[str] = "ISL"
+
+class UserBase(BaseModel):
+    email: str
+    full_name: str
+    role: Literal["candidate", "interviewer", "admin"]
+    is_active: bool = True
+
+
+class UserCreate(UserBase):
+    password: str
+    # Optional profile details on registration
     phone: Optional[str] = None
     education: Optional[str] = None
-    resume_url: Optional[str] = None
-
-class CandidateProfileUpdate(CandidateProfileBase):
-    pass
-
-class CandidateProfileResponse(CandidateProfileBase):
-    id: int
-    user_id: int
-    created_at: Optional[datetime] = None
-    model_config = ConfigDict(from_attributes=True)
-
-
-class InterviewerProfileBase(BaseModel):
-    organization: str
-    designation: str
-
-class InterviewerProfileUpdate(BaseModel):
-    organization: Optional[str] = None
-    designation: Optional[str] = None
-
-class InterviewerProfileResponse(InterviewerProfileBase):
-    id: int
-    user_id: int
-    created_at: Optional[datetime] = None
-    model_config = ConfigDict(from_attributes=True)
-
-
-class AdminProfileResponse(BaseModel):
-    id: int
-    user_id: int
-    permissions: str
-    created_at: Optional[datetime] = None
-    model_config = ConfigDict(from_attributes=True)
-
-
-# User schemas
-class UserCreate(BaseModel):
-    name: str
-    email: EmailStr
-    password: str
-    role: str = "candidate"  # candidate, interviewer, admin
-    
-    # Optional profile fields during registration
     skills: Optional[str] = None
-    preferred_mode: Optional[str] = "ISL"
-    organization: Optional[str] = None
+    resume_url: Optional[str] = None
+    preferred_communication_mode: Optional[str] = "isl"
+    department: Optional[str] = None
     designation: Optional[str] = None
+
+
+class UserUpdate(BaseModel):
+    email: Optional[str] = None
+    full_name: Optional[str] = None
+    role: Optional[Literal["candidate", "interviewer", "admin"]] = None
+    is_active: Optional[bool] = None
+    password: Optional[str] = None
+
 
 class UserLogin(BaseModel):
-    email: EmailStr
+    email: str
     password: str
 
-class Token(BaseModel):
-    access_token: str
-    token_type: str = "bearer"
-    role: str
-    user_id: int
-    name: str
 
-class UserResponse(BaseModel):
-    id: int
-    name: str
-    email: EmailStr
-    role: str
-    is_active: bool
-    created_at: Optional[datetime] = None
-    candidate_profile: Optional[CandidateProfileResponse] = None
-    interviewer_profile: Optional[InterviewerProfileResponse] = None
-    admin_profile: Optional[AdminProfileResponse] = None
+class UserResponse(UserBase):
+    id: str
+    created_at: datetime
+    updated_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    user: UserResponse

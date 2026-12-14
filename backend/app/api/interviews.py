@@ -1,165 +1,217 @@
+import uuid
+from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
-from typing import List, Optional
-import uuid
 
-from app.core.database import get_db
-from app.core.security import get_current_user, require_role
-from app.models.user import User, Candidate, Interviewer
-from app.models.interview import Interview, Question, InterviewQuestion, Response
-from app.schemas.interview import (
-    InterviewCreate, InterviewResponse, InterviewStatusUpdate,
-    QuestionCreate, QuestionResponse, CandidateAnswerCreate
+from backend.app.database import get_db
+from backend.app.models.interview import Interview
+from backend.app.models.candidate import Candidate
+from backend.app.models.interviewer import Interviewer
+from backend.app.models.question import Question, InterviewQuestion
+from backend.app.schemas.interview import (
+    InterviewCreate,
+    InterviewUpdate,
+    InterviewResponse,
+)
+from backend.app.schemas.question import (
+    InterviewQuestionCreate,
+    InterviewQuestionResponse,
 )
 
-router = APIRouter(prefix="/interviews", tags=["Interview Management"])
+router = APIRouter(prefix="/interviews", tags=["Interviews"])
+
 
 @router.post("", response_model=InterviewResponse, status_code=status.HTTP_201_CREATED)
-def create_interview(
-    interview_in: InterviewCreate,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(require_role(["interviewer", "admin"]))
-):
-    """FR-04: Interview Creation: Interviewer schedules a new interview with candidate and questions."""
-    # If interviewer_id is not provided and caller is interviewer, default to their profile id
-    interviewer_id = interview_in.interviewer_id
-    if not interviewer_id and current_user.role == "interviewer":
-        if current_user.interviewer_profile:
-            interviewer_id = current_user.interviewer_profile.id
+def create_interview(interview_in: InterviewCreate, db: Session = Depends(get_db)):
+    """
+    FR-04: Schedule a new interview session.
+    Validates candidate and interviewer existence, auto-generates meeting room ID if omitted,
+    and attaches assigned interview questions (FR-05).
+    """
+    candidate = db.query(Candidate).filter(Candidate.id == interview_in.candidate_id).first()
+    if not candidate:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Candidate with ID '{interview_in.candidate_id}' not found",
+        )
 
-    # Verify candidate exists if provided
-    if interview_in.candidate_id:
-        cand = db.query(Candidate).filter(Candidate.id == interview_in.candidate_id).first()
-        if not cand:
-            raise HTTPException(status_code=400, detail="Candidate with provided ID does not exist.")
+    interviewer = db.query(Interviewer).filter(Interviewer.id == interview_in.interviewer_id).first()
+    if not interviewer:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Interviewer with ID '{interview_in.interviewer_id}' not found",
+        )
 
-    # Create meeting room link
-    meeting_link = f"https://signbridge.app/room/sb-{uuid.uuid4().hex[:8]}"
+    room_id = interview_in.meeting_room_id or f"sb-room-{uuid.uuid4().hex[:12]}"
 
-    interview = Interview(
+    # Verify meeting_room_id uniqueness
+    existing_room = db.query(Interview).filter(Interview.meeting_room_id == room_id).first()
+    if existing_room:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Meeting room ID '{room_id}' is already assigned",
+        )
+
+    new_interview = Interview(
         title=interview_in.title,
-        scheduled_datetime=interview_in.scheduled_datetime,
-        duration_minutes=interview_in.duration_minutes or 45,
         candidate_id=interview_in.candidate_id,
-        interviewer_id=interviewer_id,
-        status="scheduled",
-        meeting_link=meeting_link
+        interviewer_id=interview_in.interviewer_id,
+        scheduled_start=interview_in.scheduled_start,
+        duration_minutes=interview_in.duration_minutes,
+        status=interview_in.status,
+        meeting_room_id=room_id,
+        notes=interview_in.notes,
     )
-    db.add(interview)
-    db.flush()
-
-    # FR-05: Attach interview questions
-    if interview_in.questions:
-        for idx, q_text in enumerate(interview_in.questions, start=1):
-            # Check or create question
-            q = db.query(Question).filter(Question.question_text == q_text).first()
-            if not q:
-                q = Question(question_text=q_text, category="Interview")
-                db.add(q)
-                db.flush()
-            iq = InterviewQuestion(interview_id=interview.id, question_id=q.id, sequence_no=idx)
-            db.add(iq)
-
+    db.add(new_interview)
     db.commit()
-    db.refresh(interview)
-    return interview
+    db.refresh(new_interview)
+
+    # Attach initial questions if provided
+    if interview_in.questions:
+        for order, q_text in enumerate(interview_in.questions, start=1):
+            # Create question in bank if text
+            q = Question(
+                question_text=q_text,
+                category="technical",
+                difficulty="medium",
+                interviewer_id=interviewer.id,
+            )
+            db.add(q)
+            db.commit()
+            db.refresh(q)
+
+            iq = InterviewQuestion(
+                interview_id=new_interview.id,
+                question_id=q.id,
+                question_order=order,
+                custom_prompt=q_text,
+                status="pending",
+            )
+            db.add(iq)
+        db.commit()
+        db.refresh(new_interview)
+
+    return new_interview
+
 
 @router.get("", response_model=List[InterviewResponse])
 def list_interviews(
     status: Optional[str] = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    candidate_id: Optional[str] = None,
+    interviewer_id: Optional[str] = None,
 ):
-    """List interviews accessible to current user."""
+    """List scheduled and active interviews with optional filtering by status, candidate, or interviewer."""
     query = db.query(Interview)
-
-    # Filter based on role unless admin
-    if current_user.role == "candidate" and current_user.candidate_profile:
-        query = query.filter(Interview.candidate_id == current_user.candidate_profile.id)
-    elif current_user.role == "interviewer" and current_user.interviewer_profile:
-        query = query.filter(Interview.interviewer_id == current_user.interviewer_profile.id)
-
     if status:
-        query = query.filter(Interview.status == status.lower())
+        query = query.filter(Interview.status == status)
+    if candidate_id:
+        query = query.filter(
+            (Interview.candidate_id == candidate_id) |
+            Interview.candidate.has(Candidate.user_id == candidate_id)
+        )
+    if interviewer_id:
+        query = query.filter(
+            (Interview.interviewer_id == interviewer_id) |
+            Interview.interviewer.has(Interviewer.user_id == interviewer_id)
+        )
+    return query.order_by(Interview.scheduled_start.desc()).all()
 
-    return query.order_by(Interview.scheduled_datetime.desc()).all()
 
 @router.get("/{interview_id}", response_model=InterviewResponse)
-def get_interview(
-    interview_id: int,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
-):
-    """Retrieve interview details and questions."""
+def get_interview_by_id(interview_id: str, db: Session = Depends(get_db)):
+    """Retrieve full details of a specific interview session."""
     interview = db.query(Interview).filter(Interview.id == interview_id).first()
     if not interview:
-        raise HTTPException(status_code=404, detail="Interview not found.")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Interview with ID '{interview_id}' not found",
+        )
     return interview
 
-@router.put("/{interview_id}/status", response_model=InterviewResponse)
-def update_interview_status(
-    interview_id: int,
-    status_update: InterviewStatusUpdate,
+
+@router.put("/{interview_id}", response_model=InterviewResponse)
+def update_interview(
+    interview_id: str,
+    update_in: InterviewUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
 ):
-    """Update interview state: scheduled, in_progress, completed, cancelled."""
+    """
+    Update interview details (title, timing, status: scheduled|in_progress|completed|cancelled, notes).
+    """
     interview = db.query(Interview).filter(Interview.id == interview_id).first()
     if not interview:
-        raise HTTPException(status_code=404, detail="Interview not found.")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Interview with ID '{interview_id}' not found",
+        )
 
-    valid_statuses = ["scheduled", "in_progress", "completed", "cancelled"]
-    if status_update.status not in valid_statuses:
-        raise HTTPException(status_code=400, detail=f"Invalid status. Must be one of: {valid_statuses}")
+    for field, val in update_in.model_dump(exclude_unset=True).items():
+        setattr(interview, field, val)
 
-    interview.status = status_update.status
     db.commit()
     db.refresh(interview)
     return interview
 
-@router.post("/{interview_id}/questions", response_model=QuestionResponse)
+
+@router.delete("/{interview_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_interview(interview_id: str, db: Session = Depends(get_db)):
+    """Delete an interview session and cascade its questions, transcripts, and predictions."""
+    interview = db.query(Interview).filter(Interview.id == interview_id).first()
+    if not interview:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Interview with ID '{interview_id}' not found",
+        )
+    db.delete(interview)
+    db.commit()
+    return None
+
+
+@router.post("/{interview_id}/questions", response_model=InterviewQuestionResponse, status_code=status.HTTP_201_CREATED)
 def add_question_to_interview(
-    interview_id: int,
-    question_in: QuestionCreate,
+    interview_id: str,
+    question_in: InterviewQuestionCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_role(["interviewer", "admin"]))
 ):
-    """FR-05: Interviewer adds free-text question to an ongoing or scheduled interview."""
+    """
+    FR-05: Add a question to an interview session.
+    """
     interview = db.query(Interview).filter(Interview.id == interview_id).first()
     if not interview:
-        raise HTTPException(status_code=404, detail="Interview not found.")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Interview with ID '{interview_id}' not found",
+        )
 
-    # Create question
-    q = Question(question_text=question_in.question_text, category=question_in.category or "General")
-    db.add(q)
-    db.flush()
+    if question_in.question_id:
+        q = db.query(Question).filter(Question.id == question_in.question_id).first()
+        if not q:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Question with ID '{question_in.question_id}' not found",
+            )
 
-    # Determine next sequence_no
-    existing_count = db.query(InterviewQuestion).filter(InterviewQuestion.interview_id == interview.id).count()
-    iq = InterviewQuestion(interview_id=interview.id, question_id=q.id, sequence_no=existing_count + 1)
-    db.add(iq)
-
-    db.commit()
-    db.refresh(q)
-    return q
-
-@router.post("/{interview_id}/responses", status_code=status.HTTP_201_CREATED)
-def submit_question_response(
-    interview_id: int,
-    answer_in: CandidateAnswerCreate,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
-):
-    """Record candidate response to an interview question."""
-    interview = db.query(Interview).filter(Interview.id == interview_id).first()
-    if not interview:
-        raise HTTPException(status_code=404, detail="Interview not found.")
-
-    resp = Response(
-        interview_id=interview.id,
-        question_id=answer_in.question_id,
-        response_text=answer_in.response_text
+    iq = InterviewQuestion(
+        interview_id=interview_id,
+        question_id=question_in.question_id,
+        question_order=question_in.question_order,
+        custom_prompt=question_in.custom_prompt,
+        status=question_in.status,
     )
-    db.add(resp)
+    db.add(iq)
     db.commit()
-    return {"message": "Response recorded successfully", "response_id": resp.id}
+    db.refresh(iq)
+    return iq
+
+
+@router.get("/{interview_id}/questions", response_model=List[InterviewQuestionResponse])
+def list_interview_questions(interview_id: str, db: Session = Depends(get_db)):
+    """List all questions assigned to an interview session in order."""
+    interview = db.query(Interview).filter(Interview.id == interview_id).first()
+    if not interview:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Interview with ID '{interview_id}' not found",
+        )
+    return db.query(InterviewQuestion).filter(InterviewQuestion.interview_id == interview_id).order_by(InterviewQuestion.question_order).all()

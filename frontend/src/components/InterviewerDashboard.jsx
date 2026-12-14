@@ -1,212 +1,656 @@
 import React, { useState, useEffect } from 'react';
-import { Calendar, Plus, Clock, Video, Users, FileText, CheckCircle2, Briefcase, Trash2, X } from 'lucide-react';
-import { interviewService, userService } from '../services/api';
+import {
+  Briefcase,
+  Plus,
+  X,
+  Calendar,
+  Clock,
+  Video,
+  FileText,
+  Trash2,
+  AlertCircle,
+  Key,
+  Users,
+  CheckCircle2,
+  HelpCircle,
+} from 'lucide-react';
+import { interviewsApi, usersApi, authApi } from '../api';
 
-export default function InterviewerDashboard({ user, onJoinRoom, onViewTranscript }) {
+export default function InterviewerDashboard({ user, onJoinInterview, onViewResults }) {
+  const [profile, setProfile] = useState(null);
   const [interviews, setInterviews] = useState([]);
   const [candidates, setCandidates] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [isModalOpen, setIsModalOpen] = useState(false);
 
-  // New Interview Form State
-  const [title, setTitle] = useState('');
-  const [candidateId, setCandidateId] = useState('');
-  const [scheduledDatetime, setScheduledDatetime] = useState('');
+  // Modal / Form state for Scheduling New Interview (FR-04, FR-05)
+  const [showScheduleForm, setShowScheduleForm] = useState(false);
+  const [newTitle, setNewTitle] = useState('');
+  const [selectedCandidateId, setSelectedCandidateId] = useState('');
+  const [candidateSearch, setCandidateSearch] = useState('');
+  const [scheduledStart, setScheduledStart] = useState('');
   const [duration, setDuration] = useState(45);
-  const [questions, setQuestions] = useState([
-    'Please introduce yourself and your technical background.',
-    'Can you describe your experience working on web and AI applications?'
+  const [notes, setNotes] = useState('');
+  const [questionList, setQuestionList] = useState([
+    'Tell me about your background and experience with frontend and ML systems.',
+    'How do you approach debugging real-time video streaming latency?',
   ]);
-  const [newQuestionText, setNewQuestionText] = useState('');
-  const [creating, setCreating] = useState(false);
-  const [error, setError] = useState(null);
+  const [newQuestionInput, setNewQuestionInput] = useState('');
+  const [formError, setFormError] = useState(null);
+  const [scheduleSuccessMsg, setScheduleSuccessMsg] = useState(null);
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    loadData();
-  }, []);
+    loadDashboardData();
+  }, [user]);
 
-  async function loadData() {
+  async function loadDashboardData() {
     try {
       setLoading(true);
-      const [interviewList, candidateList] = await Promise.all([
-        interviewService.listInterviews(),
-        userService.getCandidates().catch(() => [])
+      const [meRes, interviewsRes, candidatesRes, interviewersRes] = await Promise.all([
+        authApi.me().catch(() => null),
+        interviewsApi.list().catch(() => []),
+        usersApi.listCandidates().catch(() => []),
+        usersApi.listInterviewers().catch(() => []),
       ]);
-      setInterviews(interviewList);
-      setCandidates(candidateList);
-      if (candidateList.length > 0 && candidateList[0].candidate_profile) {
-        setCandidateId(candidateList[0].candidate_profile.id);
+
+      let interviewerId = meRes?.profile?.interviewer_id;
+      if (!interviewerId && interviewersRes?.length > 0) {
+        const matching = interviewersRes.find((i) => i.user_id === user.id);
+        interviewerId = matching?.id || interviewersRes[0].id;
+      }
+
+      // Sort candidates: real user emails first, test generated emails last, then by full_name
+      const sortedCandidates = [...candidatesRes].sort((a, b) => {
+        const aIsTest = /^[a-z]+\.[a-f0-9]{6}@/i.test(a.user?.email || '');
+        const bIsTest = /^[a-z]+\.[a-f0-9]{6}@/i.test(b.user?.email || '');
+        if (aIsTest && !bIsTest) return 1;
+        if (!aIsTest && bIsTest) return -1;
+        return (a.user?.full_name || '').localeCompare(b.user?.full_name || '');
+      });
+
+      setProfile(meRes?.profile ? { ...meRes.profile, interviewer_id: interviewerId || meRes.profile.interviewer_id } : { interviewer_id: interviewerId });
+      setInterviews(interviewsRes);
+      setCandidates(sortedCandidates);
+      if (sortedCandidates.length > 0 && !selectedCandidateId) {
+        setSelectedCandidateId(sortedCandidates[0].id);
       }
     } catch (err) {
-      console.error('Error fetching interviewer data:', err);
+      console.error('Failed to load interviewer dashboard:', err);
     } finally {
       setLoading(false);
     }
   }
 
-  function handleAddQuestion(e) {
-    e.preventDefault();
-    if (!newQuestionText.trim()) return;
-    setQuestions([...questions, newQuestionText.trim()]);
-    setNewQuestionText('');
-  }
-
-  function handleRemoveQuestion(index) {
-    setQuestions(questions.filter((_, idx) => idx !== index));
-  }
-
-  async function handleCreateInterview(e) {
-    e.preventDefault();
-    if (!title || !scheduledDatetime) {
-      setError('Please fill in interview title and scheduled date/time.');
-      return;
+  const handleAddQuestion = () => {
+    if (newQuestionInput.trim()) {
+      setQuestionList([...questionList, newQuestionInput.trim()]);
+      setNewQuestionInput('');
     }
+  };
+
+  const handleRemoveQuestion = (idx) => {
+    setQuestionList(questionList.filter((_, i) => i !== idx));
+  };
+
+  const handleScheduleSubmit = async (e) => {
+    e.preventDefault();
+    setFormError(null);
+    setSubmitting(true);
 
     try {
-      setCreating(true);
-      setError(null);
-      await interviewService.createInterview({
-        title,
-        scheduled_datetime: new Date(scheduledDatetime).toISOString(),
+      if (!selectedCandidateId) {
+        throw new Error('Please select a candidate');
+      }
+
+      let currentInterviewerId = profile?.interviewer_id;
+      if (!currentInterviewerId) {
+        const interviewersList = await usersApi.listInterviewers().catch(() => []);
+        const matching = interviewersList.find((i) => i.user_id === user.id);
+        currentInterviewerId = matching?.id || (interviewersList.length > 0 ? interviewersList[0].id : null);
+      }
+
+      if (!currentInterviewerId) {
+        throw new Error('Could not find active interviewer profile. Please verify your interviewer account.');
+      }
+
+      const targetCandidate = candidates.find((c) => c.id === selectedCandidateId);
+      const payload = {
+        title: newTitle || 'Full Stack Engineer Assessment',
+        candidate_id: selectedCandidateId,
+        interviewer_id: currentInterviewerId,
+        scheduled_start: scheduledStart ? new Date(scheduledStart).toISOString() : new Date().toISOString(),
         duration_minutes: Number(duration),
-        candidate_id: candidateId ? Number(candidateId) : null,
-        questions
-      });
+        notes: notes || 'Interview conducted via SignBridge ISL recognition room.',
+        questions: questionList,
+      };
 
-      setIsModalOpen(false);
-      setTitle('');
-      setScheduledDatetime('');
-      loadData();
+      await interviewsApi.create(payload);
+      setShowScheduleForm(false);
+      setNewTitle('');
+      setNotes('');
+      setScheduleSuccessMsg(
+        `Interview "${payload.title}" successfully scheduled for ${targetCandidate?.user?.full_name || 'Candidate'} (${targetCandidate?.user?.email || 'email'}). The invitation is now live on their candidate portal.`
+      );
+      setTimeout(() => setScheduleSuccessMsg(null), 9000);
+      await loadDashboardData();
     } catch (err) {
-      setError(err.message || 'Failed to schedule interview');
+      setFormError(err.message || 'Failed to schedule interview');
     } finally {
-      setCreating(false);
+      setSubmitting(false);
     }
-  }
+  };
 
-  const upcomingInterviews = interviews.filter(i => i.status === 'scheduled' || i.status === 'in_progress');
-  const pastInterviews = interviews.filter(i => i.status === 'completed' || i.status === 'cancelled');
+  const handleDeleteInterview = async (id) => {
+    if (window.confirm('Are you sure you want to cancel and delete this interview session?')) {
+      try {
+        await interviewsApi.delete(id);
+        await loadDashboardData();
+      } catch (err) {
+        alert(err.message || 'Delete failed');
+      }
+    }
+  };
 
   return (
-    <div className="space-y-8">
-      {/* Header Banner */}
-      <div className="rounded-2xl bg-gradient-to-r from-purple-950/40 via-slate-900 to-slate-900 border border-purple-900/40 p-6 sm:p-8 shadow-xl">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="space-y-2">
-            <div className="inline-flex items-center space-x-2 text-purple-400 text-xs font-semibold uppercase tracking-wider">
-              <Briefcase className="h-3.5 w-3.5" />
-              <span>Interviewer Portal · Recruiter & Hiring Panel</span>
+    <div className="fade-in" style={{ maxWidth: '1100px', margin: '0 auto', padding: '0 16px' }}>
+      {scheduleSuccessMsg && (
+        <div className="fade-in" style={{
+          background: 'rgba(6, 78, 59, 0.88)',
+          border: '1px solid rgba(52, 211, 153, 0.5)',
+          color: '#a7f3d0',
+          padding: '14px 20px',
+          borderRadius: '12px',
+          marginBottom: '20px',
+          fontSize: '14px',
+          display: 'flex',
+          alignItems: 'center',
+          gap: '12px',
+          boxShadow: '0 8px 24px rgba(0, 0, 0, 0.4)'
+        }}>
+          <CheckCircle2 size={18} color="#34d399" />
+          <span style={{ fontWeight: '600' }}>{scheduleSuccessMsg}</span>
+        </div>
+      )}
+
+      {/* Frosted Forest Spruce Hero Glass Banner */}
+      <div className="glass-panel" style={{
+        padding: '30px 34px',
+        marginBottom: '26px',
+        display: 'flex',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        flexWrap: 'wrap',
+        gap: '20px',
+        background: 'rgba(7, 27, 30, 0.78)',
+        border: '1px solid rgba(136, 184, 186, 0.3)',
+        boxShadow: '0 24px 56px -12px rgba(2, 10, 11, 0.7)'
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '20px' }}>
+          <div style={{
+            width: '64px',
+            height: '64px',
+            borderRadius: '16px',
+            background: 'linear-gradient(135deg, rgba(35, 101, 105, 0.95) 0%, rgba(18, 64, 67, 0.95) 100%)',
+            border: '1px solid rgba(178, 214, 215, 0.45)',
+            boxShadow: '0 10px 24px -4px rgba(4, 18, 20, 0.5), inset 0 1px 0 rgba(240, 247, 247, 0.35)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            color: '#ffffff'
+          }}>
+            <Briefcase size={30} />
+          </div>
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <h1 style={{ fontSize: '24px', fontWeight: '800', color: '#f0f7f7', margin: 0, letterSpacing: '-0.02em' }}>
+                {user.full_name}
+              </h1>
+              <span className="glass-pill pill-dark">
+                <span className="pulse-dot" />
+                Interviewer Portal
+              </span>
             </div>
-            <h2 className="text-2xl sm:text-3xl font-extrabold text-white">
-              Hiring Workspace — {user.name}
-            </h2>
-            <p className="text-xs sm:text-sm text-slate-300 max-w-xl leading-relaxed">
-              Conduct accessible job interviews with Indian Sign Language (ISL) live translation and real-time speech captions.
+            <p style={{ color: '#c2dcdd', fontSize: '13px', margin: '6px 0 0' }}>
+              {user.email} • <span style={{ color: '#ffffff', fontWeight: '700' }}>{profile?.designation || 'Lead Engineering Manager'}</span> ({profile?.department || 'Engineering'})
             </p>
           </div>
-
-          <button
-            onClick={() => setIsModalOpen(true)}
-            className="self-start sm:self-auto inline-flex items-center space-x-2 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs px-4 py-2.5 rounded-xl shadow-lg shadow-indigo-600/30 transition-colors"
-          >
-            <Plus className="h-4 w-4" />
-            <span>Schedule New Interview (FR-04)</span>
-          </button>
         </div>
 
-        {/* Profile Info */}
-        <div className="mt-6 pt-6 border-t border-slate-800/80 grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
-          <div>
-            <span className="text-slate-400 block">Organization</span>
-            <span className="font-semibold text-purple-400 text-sm mt-0.5 block truncate">
-              {user.interviewer_profile?.organization || 'TechCorp Labs'}
-            </span>
-          </div>
-          <div>
-            <span className="text-slate-400 block">Designation</span>
-            <span className="font-semibold text-slate-200 text-sm mt-0.5 block truncate">
-              {user.interviewer_profile?.designation || 'Hiring Director'}
-            </span>
-          </div>
-          <div>
-            <span className="text-slate-400 block">Registered Email</span>
-            <span className="font-semibold text-slate-200 text-sm mt-0.5 block truncate">{user.email}</span>
-          </div>
-          <div>
-            <span className="text-slate-400 block">Platform Role</span>
-            <span className="font-semibold text-emerald-400 text-sm mt-0.5 block">Interviewer (Host)</span>
-          </div>
-        </div>
+        <button
+          type="button"
+          onClick={() => setShowScheduleForm(!showScheduleForm)}
+          className="glass-btn glass-btn-primary"
+          style={{
+            padding: '12px 22px',
+            borderRadius: '10px',
+            fontSize: '13px',
+            fontWeight: '700'
+          }}
+        >
+          {showScheduleForm ? (
+            <>
+              <X size={15} />
+              <span>Close Form</span>
+            </>
+          ) : (
+            <>
+              <Plus size={15} />
+              <span>Schedule New Interview</span>
+            </>
+          )}
+        </button>
       </div>
 
-      {/* Scheduled Interviews List */}
-      <div className="space-y-4">
-        <div className="flex items-center justify-between">
-          <h3 className="text-lg font-bold text-white flex items-center space-x-2">
-            <Calendar className="h-5 w-5 text-purple-400" />
-            <span>Scheduled Sessions</span>
-          </h3>
-          <span className="text-xs text-slate-400">{upcomingInterviews.length} active sessions</span>
+      {/* Schedule Interview Liquid Glass Form (FR-04, FR-05) */}
+      {showScheduleForm && (
+        <div className="glass-panel fade-in" style={{
+          padding: '32px',
+          marginBottom: '28px',
+          background: 'rgba(7, 27, 30, 0.82)',
+          border: '1px solid rgba(136, 184, 186, 0.35)',
+          boxShadow: '0 24px 56px -10px rgba(2, 10, 11, 0.7)'
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '22px' }}>
+            <div style={{
+              width: '38px',
+              height: '38px',
+              borderRadius: '10px',
+              background: 'rgba(29, 86, 91, 0.45)',
+              border: '1px solid rgba(136, 184, 186, 0.3)',
+              color: '#c5e2e3',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center'
+            }}>
+              <Calendar size={18} />
+            </div>
+            <div>
+              <h2 style={{ fontSize: '19px', fontWeight: '800', color: '#f0f7f7', margin: 0 }}>
+                Create & Schedule Video Interview (FR-04)
+              </h2>
+              <p style={{ fontSize: '13px', color: '#88a9ab', margin: '2px 0 0' }}>
+                Set up real-time ISL video room credentials and custom interview questions bank.
+              </p>
+            </div>
+          </div>
+
+          {formError && (
+            <div style={{
+              background: 'rgba(85, 23, 30, 0.75)',
+              border: '1px solid rgba(248, 113, 113, 0.4)',
+              color: '#fca5a5',
+              padding: '12px 16px',
+              borderRadius: '10px',
+              marginBottom: '20px',
+              fontSize: '13px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px'
+            }}>
+              <AlertCircle size={15} />
+              <span>{formError}</span>
+            </div>
+          )}
+
+          <form onSubmit={handleScheduleSubmit}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '20px', marginBottom: '20px' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '13px', color: '#c2dcdd', fontWeight: '700', marginBottom: '6px' }}>
+                  Interview Session Title
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newTitle}
+                  onChange={(e) => setNewTitle(e.target.value)}
+                  placeholder="e.g. Senior Machine Learning Engineer"
+                  className="glass-input"
+                  style={{
+                    width: '100%',
+                    padding: '12px 14px',
+                    borderRadius: '10px',
+                    fontSize: '14px'
+                  }}
+                />
+              </div>
+
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                  <label style={{ fontSize: '13px', color: '#c2dcdd', fontWeight: '700' }}>
+                    Select Target Candidate
+                  </label>
+                  <span style={{ fontSize: '11px', color: '#88a9ab' }}>
+                    {candidates.filter((c) => {
+                      if (!candidateSearch.trim()) return true;
+                      const q = candidateSearch.toLowerCase();
+                      return (
+                        (c.user?.full_name || '').toLowerCase().includes(q) ||
+                        (c.user?.email || '').toLowerCase().includes(q)
+                      );
+                    }).length} candidate(s)
+                  </span>
+                </div>
+
+                <input
+                  type="text"
+                  placeholder="Filter candidate by name or email (e.g. akash, nithya)..."
+                  value={candidateSearch}
+                  onChange={(e) => setCandidateSearch(e.target.value)}
+                  className="glass-input"
+                  style={{
+                    width: '100%',
+                    padding: '8px 12px',
+                    borderRadius: '8px',
+                    fontSize: '12px',
+                    marginBottom: '8px'
+                  }}
+                />
+
+                <select
+                  value={selectedCandidateId}
+                  onChange={(e) => setSelectedCandidateId(e.target.value)}
+                  className="glass-input"
+                  style={{
+                    width: '100%',
+                    padding: '12px 14px',
+                    borderRadius: '10px',
+                    fontSize: '14px'
+                  }}
+                >
+                  {candidates
+                    .filter((c) => {
+                      if (!candidateSearch.trim()) return true;
+                      const q = candidateSearch.toLowerCase();
+                      return (
+                        (c.user?.full_name || '').toLowerCase().includes(q) ||
+                        (c.user?.email || '').toLowerCase().includes(q)
+                      );
+                    })
+                    .map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.user?.full_name || 'Candidate'} — {c.user?.email} (Mode: {c.preferred_communication_mode?.toUpperCase() || 'ISL'})
+                      </option>
+                    ))}
+                </select>
+
+                {(() => {
+                  const sel = candidates.find((c) => c.id === selectedCandidateId);
+                  if (!sel) return null;
+                  return (
+                    <div style={{
+                      marginTop: '8px',
+                      padding: '8px 12px',
+                      borderRadius: '8px',
+                      background: 'rgba(16, 52, 56, 0.55)',
+                      border: '1px solid rgba(52, 211, 153, 0.3)',
+                      fontSize: '12px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px'
+                    }}>
+                      <CheckCircle2 size={14} color="#6ee7b7" />
+                      <div>
+                        <strong style={{ color: '#ffffff' }}>Target:</strong> {sel.user?.full_name} (<code>{sel.user?.email}</code>)
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '13px', color: '#c2dcdd', fontWeight: '700', marginBottom: '6px' }}>
+                  Scheduled Date & Time
+                </label>
+                <input
+                  type="datetime-local"
+                  value={scheduledStart}
+                  onChange={(e) => setScheduledStart(e.target.value)}
+                  className="glass-input"
+                  style={{
+                    width: '100%',
+                    padding: '12px 14px',
+                    borderRadius: '10px',
+                    fontSize: '14px'
+                  }}
+                />
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '13px', color: '#c2dcdd', fontWeight: '700', marginBottom: '6px' }}>
+                  Duration (Minutes)
+                </label>
+                <input
+                  type="number"
+                  min="15"
+                  max="180"
+                  value={duration}
+                  onChange={(e) => setDuration(e.target.value)}
+                  className="glass-input"
+                  style={{
+                    width: '100%',
+                    padding: '12px 14px',
+                    borderRadius: '10px',
+                    fontSize: '14px'
+                  }}
+                />
+              </div>
+            </div>
+
+            {/* Questions Bank for Session (FR-05) */}
+            <div style={{ marginBottom: '24px' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', color: '#c2dcdd', fontWeight: '700', marginBottom: '8px' }}>
+                <HelpCircle size={15} color="#88b8ba" />
+                <span>Assigned Interview Questions Bank (FR-05)</span>
+              </label>
+              <div style={{ display: 'flex', gap: '10px', marginBottom: '14px' }}>
+                <input
+                  type="text"
+                  value={newQuestionInput}
+                  onChange={(e) => setNewQuestionInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddQuestion();
+                    }
+                  }}
+                  placeholder="Type an interview question for candidate..."
+                  className="glass-input"
+                  style={{
+                    flex: 1,
+                    padding: '11px 14px',
+                    borderRadius: '10px',
+                    fontSize: '13px'
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={handleAddQuestion}
+                  className="glass-btn glass-btn-primary"
+                  style={{
+                    padding: '11px 20px',
+                    borderRadius: '10px',
+                    fontSize: '13px',
+                    fontWeight: '700'
+                  }}
+                >
+                  <Plus size={15} />
+                  <span>Add Question</span>
+                </button>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                {questionList.map((q, idx) => (
+                  <div
+                    key={idx}
+                    style={{
+                      background: 'rgba(14, 46, 50, 0.55)',
+                      padding: '12px 16px',
+                      borderRadius: '10px',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      fontSize: '13px',
+                      color: '#f0f7f7',
+                      border: '1px solid rgba(136, 184, 186, 0.22)'
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      <span className="glass-pill pill-dark" style={{ padding: '2px 8px', fontSize: '10px' }}>
+                        Q{idx + 1}
+                      </span>
+                      <span style={{ fontWeight: '600' }}>{q}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveQuestion(idx)}
+                      className="glass-btn glass-btn-danger"
+                      title="Remove question"
+                      style={{
+                        padding: '6px',
+                        borderRadius: '6px',
+                        fontSize: '12px'
+                      }}
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={submitting}
+              className="glass-btn glass-btn-primary"
+              style={{
+                padding: '13px 28px',
+                borderRadius: '10px',
+                fontSize: '14px',
+                fontWeight: '700'
+              }}
+            >
+              <CheckCircle2 size={15} />
+              <span>{submitting ? 'Creating Interview...' : 'Confirm & Schedule Interview Room'}</span>
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* Interviews List */}
+      <div className="glass-panel" style={{ padding: '30px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '22px', flexWrap: 'wrap', gap: '12px' }}>
+          <div>
+            <h2 style={{ fontSize: '19px', fontWeight: '800', color: '#f0f7f7', margin: 0 }}>
+              Candidate Interview Pipeline
+            </h2>
+            <p style={{ color: '#88a9ab', fontSize: '13px', margin: '4px 0 0' }}>
+              Manage sessions, launch real-time video rooms, and inspect sign translations.
+            </p>
+          </div>
+          <span className="glass-pill pill-dark">
+            <Users size={12} />
+            <span>{interviews.length} Sessions Total</span>
+          </span>
         </div>
 
         {loading ? (
-          <div className="p-8 text-center text-slate-500 text-xs bg-slate-900/40 rounded-xl border border-slate-800">
-            Loading interviews...
+          <div style={{ color: '#88a9ab', textAlign: 'center', padding: '36px' }}>
+            <div className="pulse-dot" style={{ marginBottom: '8px' }} />
+            <div>Loading interview sessions...</div>
           </div>
-        ) : upcomingInterviews.length === 0 ? (
-          <div className="p-8 text-center text-slate-400 text-xs bg-slate-900/40 rounded-xl border border-slate-800 space-y-3">
-            <p>No interviews scheduled at this time.</p>
-            <button
-              onClick={() => setIsModalOpen(true)}
-              className="inline-flex items-center space-x-2 bg-indigo-600/30 hover:bg-indigo-600/40 text-indigo-300 border border-indigo-500/30 text-xs px-3.5 py-1.5 rounded-lg transition-colors"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Schedule your first candidate session</span>
-            </button>
+        ) : interviews.length === 0 ? (
+          <div style={{ color: '#88a9ab', textAlign: 'center', padding: '36px' }}>
+            No scheduled interviews found. Click "Schedule New Interview" above to create one.
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {upcomingInterviews.map((interview) => (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            {interviews.map((interview) => (
               <div
                 key={interview.id}
-                className="bg-slate-900/60 border border-slate-800 hover:border-slate-700 rounded-xl p-5 space-y-4 transition-all shadow-md"
+                className="glass-panel glass-card-interactive"
+                style={{
+                  background: 'rgba(11, 38, 42, 0.65)',
+                  borderRadius: '14px',
+                  padding: '18px 24px',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: '16px',
+                  border: '1px solid rgba(136, 184, 186, 0.24)',
+                  boxShadow: '0 4px 14px rgba(0, 0, 0, 0.25)'
+                }}
               >
-                <div className="flex items-start justify-between">
-                  <div>
-                    <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-purple-500/10 text-purple-400 border border-purple-500/20">
+                <div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                    <h3 style={{ fontSize: '17px', fontWeight: '800', color: '#f0f7f7', margin: 0 }}>
+                      {interview.title}
+                    </h3>
+                    <span className="glass-pill pill-dark">
+                      <span className="pulse-dot" />
                       {interview.status}
                     </span>
-                    <h4 className="text-base font-bold text-white mt-2">{interview.title}</h4>
                   </div>
-                  <div className="h-8 w-8 rounded-lg bg-purple-500/10 flex items-center justify-center text-purple-400">
-                    <Video className="h-4 w-4" />
+
+                  <div style={{ fontSize: '13px', color: '#c2dcdd', marginTop: '8px', display: 'flex', flexWrap: 'wrap', gap: '16px', alignItems: 'center' }}>
+                    <span>Candidate: <strong style={{ color: '#ffffff' }}>{interview.candidate?.user?.full_name || 'Candidate (DHH)'}</strong></span>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                      <Clock size={13} />
+                      <strong style={{ color: '#ffffff' }}>{interview.duration_minutes} min</strong>
+                    </span>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <Key size={13} />
+                      <code style={{ color: '#ffffff', background: 'rgba(5, 21, 23, 0.8)', border: '1px solid rgba(136, 184, 186, 0.3)', padding: '2px 8px', borderRadius: '6px', fontWeight: '700', fontFamily: 'monospace' }}>{interview.meeting_room_id}</code>
+                    </span>
+                  </div>
+
+                  <div style={{ fontSize: '12px', color: '#88a9ab', marginTop: '6px' }}>
+                    Candidate Skills: {interview.candidate?.skills || 'Python, Machine Learning, ISL Native'}
                   </div>
                 </div>
 
-                <div className="space-y-1.5 text-xs text-slate-400">
-                  <div className="flex items-center space-x-2">
-                    <Clock className="h-3.5 w-3.5 text-slate-500" />
-                    <span>{new Date(interview.scheduled_datetime).toLocaleString()}</span>
-                  </div>
-                  <div className="flex items-center space-x-2">
-                    <span className="text-slate-500">Duration:</span>
-                    <span>{interview.duration_minutes} Minutes</span>
-                  </div>
-                  {interview.interview_questions && interview.interview_questions.length > 0 && (
-                    <div className="text-[11px] text-indigo-400/90 pt-1">
-                      {interview.interview_questions.length} Questions in Session Queue
-                    </div>
-                  )}
-                </div>
-
-                <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between">
-                  <span className="text-[11px] text-slate-500 font-mono">Session ID: #{interview.id}</span>
+                <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
                   <button
-                    onClick={() => onJoinRoom(interview)}
-                    className="inline-flex items-center space-x-2 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs px-4 py-2 rounded-lg shadow-sm shadow-indigo-600/30 transition-colors"
+                    type="button"
+                    onClick={() => onJoinInterview(interview)}
+                    className="glass-btn glass-btn-primary"
+                    style={{
+                      padding: '10px 20px',
+                      borderRadius: '10px',
+                      fontSize: '13px',
+                      fontWeight: '700'
+                    }}
                   >
-                    <Video className="h-3.5 w-3.5" />
-                    <span>Launch Interview Room</span>
+                    <Video size={15} />
+                    <span>Enter Room</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onViewResults(interview)}
+                    className="glass-btn"
+                    style={{
+                      padding: '10px 18px',
+                      borderRadius: '10px',
+                      fontSize: '13px'
+                    }}
+                  >
+                    <FileText size={15} />
+                    <span>Results & Transcripts</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteInterview(interview.id)}
+                    className="glass-btn glass-btn-danger"
+                    title="Cancel Interview"
+                    style={{
+                      padding: '10px 14px',
+                      borderRadius: '10px',
+                      fontSize: '13px'
+                    }}
+                  >
+                    <Trash2 size={14} />
                   </button>
                 </div>
               </div>
@@ -214,174 +658,6 @@ export default function InterviewerDashboard({ user, onJoinRoom, onViewTranscrip
           </div>
         )}
       </div>
-
-      {/* Past Completed Interviews */}
-      {pastInterviews.length > 0 && (
-        <div className="space-y-4 pt-4 border-t border-slate-800">
-          <h3 className="text-lg font-bold text-white flex items-center space-x-2">
-            <FileText className="h-5 w-5 text-indigo-400" />
-            <span>Interview Transcripts & History</span>
-          </h3>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {pastInterviews.map((interview) => (
-              <div key={interview.id} className="bg-slate-900/40 border border-slate-800/80 rounded-xl p-4 flex items-center justify-between text-xs">
-                <div>
-                  <h4 className="font-semibold text-slate-200">{interview.title}</h4>
-                  <p className="text-slate-500 text-[11px] mt-0.5">{new Date(interview.scheduled_datetime).toLocaleDateString()} · Status: {interview.status}</p>
-                </div>
-                <button
-                  onClick={() => onViewTranscript(interview)}
-                  className="inline-flex items-center space-x-1.5 bg-slate-800 hover:bg-slate-700 text-indigo-300 border border-slate-700 px-3 py-1.5 rounded-lg transition-colors"
-                >
-                  <FileText className="h-3.5 w-3.5" />
-                  <span>View Transcript</span>
-                </button>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Schedule Interview Modal (FR-04 & FR-05) */}
-      {isModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-xl p-6 shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <div>
-                <h3 className="text-lg font-bold text-white">Schedule New Interview</h3>
-                <p className="text-xs text-slate-400">Set interview parameters and define question bank (FR-04, FR-05)</p>
-              </div>
-              <button
-                onClick={() => setIsModalOpen(false)}
-                className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            {error && (
-              <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/20 text-red-400 text-xs">
-                {error}
-              </div>
-            )}
-
-            <form onSubmit={handleCreateInterview} className="space-y-4 text-xs">
-              <div>
-                <label className="block text-slate-400 font-medium mb-1">Interview Title</label>
-                <input
-                  type="text"
-                  required
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder="e.g. Senior Frontend Engineer - Technical Round"
-                  className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-slate-100 placeholder-slate-500 focus:outline-none focus:border-indigo-500"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-slate-400 font-medium mb-1">Scheduled Date & Time</label>
-                  <input
-                    type="datetime-local"
-                    required
-                    value={scheduledDatetime}
-                    onChange={(e) => setScheduledDatetime(e.target.value)}
-                    className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-slate-100 focus:outline-none focus:border-indigo-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-slate-400 font-medium mb-1">Duration (Minutes)</label>
-                  <select
-                    value={duration}
-                    onChange={(e) => setDuration(e.target.value)}
-                    className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-slate-100 focus:outline-none focus:border-indigo-500"
-                  >
-                    <option value={30}>30 Minutes</option>
-                    <option value={45}>45 Minutes</option>
-                    <option value={60}>60 Minutes</option>
-                  </select>
-                </div>
-              </div>
-
-              {candidates.length > 0 && (
-                <div>
-                  <label className="block text-slate-400 font-medium mb-1">Select Candidate (DHH)</label>
-                  <select
-                    value={candidateId}
-                    onChange={(e) => setCandidateId(e.target.value)}
-                    className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-slate-100 focus:outline-none focus:border-indigo-500"
-                  >
-                    {candidates.map((c) => (
-                      <option key={c.id} value={c.candidate_profile?.id || c.id}>
-                        {c.name} ({c.email}) — Preferred: {c.candidate_profile?.preferred_mode || 'ISL'}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
-              {/* FR-05: Question Bank Manager */}
-              <div className="space-y-2 pt-2 border-t border-slate-800">
-                <label className="block text-slate-300 font-semibold">
-                  Interview Questions (FR-05)
-                </label>
-                <div className="space-y-1.5 max-h-36 overflow-y-auto">
-                  {questions.map((q, idx) => (
-                    <div key={idx} className="flex items-center justify-between p-2 rounded-lg bg-slate-800/70 border border-slate-700/60">
-                      <span className="text-[11px] text-slate-200">
-                        <strong className="text-indigo-400 mr-2">Q{idx + 1}.</strong> {q}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveQuestion(idx)}
-                        className="text-slate-500 hover:text-red-400 p-1"
-                      >
-                        <Trash2 className="h-3 w-3" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="flex space-x-2 pt-1">
-                  <input
-                    type="text"
-                    value={newQuestionText}
-                    onChange={(e) => setNewQuestionText(e.target.value)}
-                    placeholder="Add a free-text question for candidate..."
-                    className="flex-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-slate-100 placeholder-slate-500 focus:outline-none focus:border-indigo-500 text-xs"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleAddQuestion}
-                    className="bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-lg border border-slate-700 font-medium"
-                  >
-                    Add Q
-                  </button>
-                </div>
-              </div>
-
-              <div className="pt-3 border-t border-slate-800 flex justify-end space-x-3">
-                <button
-                  type="button"
-                  onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-medium"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={creating}
-                  className="px-5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold transition-colors disabled:opacity-50"
-                >
-                  {creating ? 'Scheduling...' : 'Confirm & Schedule'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

@@ -1,254 +1,429 @@
 import React, { useState, useEffect } from 'react';
-import { Calendar, Clock, Video, FileText, CheckCircle2, User, Sparkles, Edit3, Save } from 'lucide-react';
-import { interviewService, userService } from '../services/api';
+import { GraduationCap, Sparkles, Video, Calendar, FileText, CheckCircle2, User, ArrowRight, RotateCw } from 'lucide-react';
+import { interviewsApi, authApi, systemApi, usersApi } from '../api';
 
-export default function CandidateDashboard({ user, onJoinRoom, onViewTranscript }) {
+export default function CandidateDashboard({ user, onJoinInterview, onViewResults }) {
+  const [profile, setProfile] = useState(null);
+  const [candidateId, setCandidateId] = useState(null);
   const [interviews, setInterviews] = useState([]);
+  const [allInterviewsList, setAllInterviewsList] = useState([]);
+  const [showPracticeSessions, setShowPracticeSessions] = useState(false);
+  const [signClasses, setSignClasses] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [isEditingProfile, setIsEditingProfile] = useState(false);
-  const [profile, setProfile] = useState({
-    skills: user.candidate_profile?.skills || 'ISL, Web Development, Python',
-    preferred_mode: user.candidate_profile?.preferred_mode || 'ISL',
-    phone: user.candidate_profile?.phone || '+91 98765 43210',
-    education: user.candidate_profile?.education || 'B.Tech in Computer Science'
-  });
-  const [savingProfile, setSavingProfile] = useState(false);
 
-  useEffect(() => {
-    loadInterviews();
-  }, []);
-
-  async function loadInterviews() {
+  async function loadData() {
     try {
       setLoading(true);
-      const data = await interviewService.listInterviews();
-      setInterviews(data);
+      const [meRes, candidatesRes, signsRes, allInterviews] = await Promise.all([
+        authApi.me().catch(() => null),
+        usersApi.listCandidates().catch(() => []),
+        systemApi.signClasses().catch(() => []),
+        interviewsApi.list().catch(() => []),
+      ]);
+
+      let cid = meRes?.profile?.candidate_id;
+      if (!cid && candidatesRes?.length > 0) {
+        const matching = candidatesRes.find((c) => c.user_id === user.id);
+        cid = matching?.id;
+      }
+      setCandidateId(cid);
+
+      if (meRes?.profile) {
+        setProfile(meRes.profile);
+      } else if (cid) {
+        setProfile({ candidate_id: cid });
+      }
+
+      setAllInterviewsList(allInterviews);
+
+      // Strictly filter interviews targeted for THIS candidate account
+      const targeted = allInterviews.filter(
+        (i) =>
+          (cid && i.candidate_id === cid) ||
+          (cid && i.candidate?.id === cid) ||
+          (user.id && i.candidate?.user_id === user.id) ||
+          (user.email && i.candidate?.user?.email?.toLowerCase() === user.email.toLowerCase())
+      );
+
+      setInterviews(targeted);
+      setSignClasses(signsRes);
     } catch (err) {
-      console.error('Error fetching candidate interviews:', err);
+      console.error('Failed to load candidate dashboard:', err);
     } finally {
       setLoading(false);
     }
   }
 
-  async function handleSaveProfile(e) {
-    e.preventDefault();
-    try {
-      setSavingProfile(true);
-      await userService.updateCandidateProfile(user.id, profile);
-      setIsEditingProfile(false);
-    } catch (err) {
-      alert('Failed to update profile: ' + err.message);
-    } finally {
-      setSavingProfile(false);
-    }
-  }
-
-  const upcomingInterviews = interviews.filter(i => i.status === 'scheduled' || i.status === 'in_progress');
-  const pastInterviews = interviews.filter(i => i.status === 'completed' || i.status === 'cancelled');
+  useEffect(() => {
+    loadData();
+  }, [user]);
 
   return (
-    <div className="space-y-8">
-      {/* Welcome & Profile Header */}
-      <div className="rounded-2xl bg-gradient-to-r from-emerald-950/40 via-slate-900 to-slate-900 border border-emerald-900/40 p-6 sm:p-8 shadow-xl">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="space-y-2">
-            <div className="inline-flex items-center space-x-2 text-emerald-400 text-xs font-semibold uppercase tracking-wider">
-              <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse"></span>
-              <span>Candidate Portal · Deaf / Hard-of-Hearing</span>
+    <div className="fade-in" style={{ maxWidth: '1100px', margin: '0 auto', padding: '0 16px' }}>
+      {/* Frosted Forest Spruce Hero Glass Banner */}
+      <div className="glass-panel" style={{
+        padding: '30px 34px',
+        marginBottom: '26px',
+        display: 'flex',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        flexWrap: 'wrap',
+        gap: '20px',
+        background: 'rgba(7, 27, 30, 0.78)',
+        border: '1px solid rgba(136, 184, 186, 0.3)',
+        boxShadow: '0 24px 56px -12px rgba(2, 10, 11, 0.7)'
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '20px' }}>
+          <div style={{
+            width: '64px',
+            height: '64px',
+            borderRadius: '16px',
+            background: 'linear-gradient(135deg, rgba(35, 101, 105, 0.95) 0%, rgba(18, 64, 67, 0.95) 100%)',
+            border: '1px solid rgba(178, 214, 215, 0.45)',
+            boxShadow: '0 10px 24px -4px rgba(4, 18, 20, 0.5), inset 0 1px 0 rgba(240, 247, 247, 0.35)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            color: '#ffffff'
+          }}>
+            <User size={30} />
+          </div>
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <h1 style={{ fontSize: '24px', fontWeight: '800', color: '#f0f7f7', margin: 0, letterSpacing: '-0.02em' }}>
+                {user.full_name}
+              </h1>
+              <span className="glass-pill pill-dark">
+                <span className="pulse-dot" />
+                Candidate Portal
+              </span>
             </div>
-            <h2 className="text-2xl sm:text-3xl font-extrabold text-white">
-              Welcome back, {user.name}
-            </h2>
-            <p className="text-xs sm:text-sm text-slate-300 max-w-xl leading-relaxed">
-              Your real-time interview environment is calibrated for Indian Sign Language (ISL) recognition and live captioning.
+            <p style={{ color: '#c2dcdd', fontSize: '13px', margin: '6px 0 0' }}>
+              {user.email} • {profile?.phone || '+91-9876543210'}
             </p>
           </div>
-
-          <button
-            onClick={() => setIsEditingProfile(!isEditingProfile)}
-            className="self-start sm:self-auto inline-flex items-center space-x-2 text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 px-3.5 py-2 rounded-xl transition-colors"
-          >
-            <Edit3 className="h-3.5 w-3.5 text-emerald-400" />
-            <span>{isEditingProfile ? 'Cancel Edit' : 'Edit Profile'}</span>
-          </button>
         </div>
 
-        {/* Profile Card / Edit Form */}
-        {isEditingProfile ? (
-          <form onSubmit={handleSaveProfile} className="mt-6 pt-6 border-t border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-            <div>
-              <label className="block text-slate-400 font-medium mb-1">Preferred Communication Mode (FR-03)</label>
-              <select
-                value={profile.preferred_mode}
-                onChange={(e) => setProfile({ ...profile, preferred_mode: e.target.value })}
-                className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-slate-100"
-              >
-                <option value="ISL">Indian Sign Language (ISL)</option>
-                <option value="Text">Live Text Only</option>
-                <option value="Both">Both ISL & Text Captions</option>
-              </select>
+        <div style={{ display: 'flex', gap: '12px' }}>
+          <div style={{
+            background: 'rgba(14, 46, 50, 0.55)',
+            border: '1px solid rgba(136, 184, 186, 0.25)',
+            padding: '10px 18px',
+            borderRadius: '12px',
+            textAlign: 'right',
+            backdropFilter: 'blur(10px)'
+          }}>
+            <div style={{ fontSize: '11px', color: '#88a9ab', textTransform: 'uppercase', fontWeight: '700' }}>
+              Communication Mode
             </div>
-
-            <div>
-              <label className="block text-slate-400 font-medium mb-1">Skills</label>
-              <input
-                type="text"
-                value={profile.skills}
-                onChange={(e) => setProfile({ ...profile, skills: e.target.value })}
-                className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-slate-100"
-              />
-            </div>
-
-            <div>
-              <label className="block text-slate-400 font-medium mb-1">Education</label>
-              <input
-                type="text"
-                value={profile.education}
-                onChange={(e) => setProfile({ ...profile, education: e.target.value })}
-                className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-slate-100"
-              />
-            </div>
-
-            <div>
-              <label className="block text-slate-400 font-medium mb-1">Phone Number</label>
-              <input
-                type="text"
-                value={profile.phone}
-                onChange={(e) => setProfile({ ...profile, phone: e.target.value })}
-                className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-slate-100"
-              />
-            </div>
-
-            <div className="sm:col-span-2 flex justify-end">
-              <button
-                type="submit"
-                disabled={savingProfile}
-                className="inline-flex items-center space-x-2 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold px-4 py-2 rounded-lg transition-colors"
-              >
-                <Save className="h-4 w-4" />
-                <span>{savingProfile ? 'Saving...' : 'Save Profile'}</span>
-              </button>
-            </div>
-          </form>
-        ) : (
-          <div className="mt-6 pt-6 border-t border-slate-800/80 grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
-            <div>
-              <span className="text-slate-400 block">Preferred Mode</span>
-              <span className="font-semibold text-emerald-400 text-sm mt-0.5 block">{profile.preferred_mode}</span>
-            </div>
-            <div>
-              <span className="text-slate-400 block">Technical Skills</span>
-              <span className="font-semibold text-slate-200 text-sm mt-0.5 block truncate">{profile.skills}</span>
-            </div>
-            <div>
-              <span className="text-slate-400 block">Education</span>
-              <span className="font-semibold text-slate-200 text-sm mt-0.5 block truncate">{profile.education}</span>
-            </div>
-            <div>
-              <span className="text-slate-400 block">Contact Phone</span>
-              <span className="font-semibold text-slate-200 text-sm mt-0.5 block">{profile.phone}</span>
+            <div style={{ fontSize: '14px', fontWeight: '800', color: '#c5e2e3', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '6px', justifyContent: 'flex-end' }}>
+              <CheckCircle2 size={16} color="#88b8ba" />
+              <span>ISL + Live Captions</span>
             </div>
           </div>
-        )}
+        </div>
       </div>
 
-      {/* Upcoming / Active Interviews */}
-      <div className="space-y-4">
-        <div className="flex items-center justify-between">
-          <h3 className="text-lg font-bold text-white flex items-center space-x-2">
-            <Calendar className="h-5 w-5 text-emerald-400" />
-            <span>Scheduled Interviews</span>
-          </h3>
-          <span className="text-xs text-slate-400">{upcomingInterviews.length} upcoming</span>
+      {/* Two Column Grid */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '22px', marginBottom: '28px' }}>
+        {/* Candidate Profile Details Card */}
+        <div className="glass-panel" style={{ padding: '26px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '16px' }}>
+            <div style={{
+              width: '36px',
+              height: '36px',
+              borderRadius: '10px',
+              background: 'rgba(29, 86, 91, 0.4)',
+              border: '1px solid rgba(136, 184, 186, 0.3)',
+              color: '#c5e2e3',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center'
+            }}>
+              <GraduationCap size={18} />
+            </div>
+            <h2 style={{ fontSize: '16px', fontWeight: '800', color: '#f0f7f7', margin: 0 }}>
+              Profile Qualifications (FR-03)
+            </h2>
+          </div>
+          <div style={{ fontSize: '13px', lineHeight: '2.1', color: '#c2dcdd' }}>
+            <div>
+              <strong style={{ color: '#88a9ab' }}>Education:</strong>{' '}
+              {profile?.education || 'B.Tech in Computer Science, IIT Madras'}
+            </div>
+            <div>
+              <strong style={{ color: '#88a9ab' }}>Technical Skills:</strong>{' '}
+              {profile?.skills || 'Python, FastAPI, React, Machine Learning, ISL Native'}
+            </div>
+            <div>
+              <strong style={{ color: '#88a9ab' }}>Resume:</strong>{' '}
+              <a
+                href={profile?.resume_url || '#'}
+                target="_blank"
+                rel="noreferrer"
+                style={{ color: '#c5e2e3', fontWeight: '800', textDecoration: 'underline' }}
+              >
+                rahul_verma_cv.pdf
+              </a>
+            </div>
+          </div>
+        </div>
+
+        {/* Preparation & Supported Signs Card */}
+        <div className="glass-panel" style={{ padding: '26px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <div style={{
+                width: '36px',
+                height: '36px',
+                borderRadius: '10px',
+                background: 'rgba(29, 86, 91, 0.4)',
+                border: '1px solid rgba(136, 184, 186, 0.3)',
+                color: '#c5e2e3',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center'
+              }}>
+                <Sparkles size={18} />
+              </div>
+              <h2 style={{ fontSize: '16px', fontWeight: '800', color: '#f0f7f7', margin: 0 }}>
+                Supported ISL Vocabulary ({signClasses.length})
+              </h2>
+            </div>
+            <span className="glass-pill pill-dark" style={{ fontSize: '10px' }}>
+              90%+ Target
+            </span>
+          </div>
+          <p style={{ fontSize: '12px', color: '#88a9ab', marginBottom: '12px', lineHeight: '1.5' }}>
+            MediaPipe computer vision tracks upper-body and hand landmarks for these isolated signs:
+          </p>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+            {signClasses.map((sc) => (
+              <span
+                key={sc.id}
+                style={{
+                  background: 'rgba(14, 46, 50, 0.7)',
+                  border: '1px solid rgba(136, 184, 186, 0.28)',
+                  color: '#eaf4f4',
+                  padding: '5px 12px',
+                  borderRadius: '14px',
+                  fontSize: '12px',
+                  fontWeight: '700',
+                  boxShadow: '0 2px 6px rgba(0, 0, 0, 0.25)',
+                  backdropFilter: 'blur(8px)'
+                }}
+              >
+                {sc.label}
+              </span>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Scheduled Interviews Section */}
+      <div className="glass-panel" style={{ padding: '30px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '22px', flexWrap: 'wrap', gap: '12px' }}>
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <h2 style={{ fontSize: '19px', fontWeight: '800', color: '#f0f7f7', margin: 0 }}>
+                Your Scheduled Video Interviews
+              </h2>
+              <span className="glass-pill pill-dark" style={{ fontSize: '11px' }}>
+                {user.email}
+              </span>
+            </div>
+            <p style={{ color: '#88a9ab', fontSize: '13px', margin: '4px 0 0' }}>
+              Sessions scheduled specifically for your candidate profile.
+            </p>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <button
+              type="button"
+              onClick={loadData}
+              className="glass-btn"
+              title="Refresh scheduled interviews"
+              style={{ padding: '7px 12px', fontSize: '12px' }}
+            >
+              <RotateCw size={13} />
+              <span>Refresh</span>
+            </button>
+            <span className="glass-pill pill-dark" style={{
+              background: interviews.length > 0 ? 'rgba(16, 185, 129, 0.2)' : 'rgba(100, 116, 139, 0.2)',
+              color: interviews.length > 0 ? '#6ee7b7' : '#94a3b8',
+              border: `1px solid ${interviews.length > 0 ? 'rgba(52, 211, 153, 0.4)' : 'rgba(148, 163, 184, 0.3)'}`
+            }}>
+              {interviews.length} Scheduled For You
+            </span>
+          </div>
         </div>
 
         {loading ? (
-          <div className="p-8 text-center text-slate-500 text-xs bg-slate-900/40 rounded-xl border border-slate-800">
-            Loading scheduled sessions...
+          <div style={{ color: '#88a9ab', textAlign: 'center', padding: '36px' }}>
+            <div className="pulse-dot" style={{ marginBottom: '8px' }} />
+            <div>Loading interview sessions...</div>
           </div>
-        ) : upcomingInterviews.length === 0 ? (
-          <div className="p-8 text-center text-slate-400 text-xs bg-slate-900/40 rounded-xl border border-slate-800 space-y-2">
-            <p>No upcoming interviews scheduled yet.</p>
-            <p className="text-slate-500 text-[11px]">Once an interviewer schedules a session with you, it will appear here with a direct join link.</p>
+        ) : interviews.length === 0 ? (
+          <div style={{
+            textAlign: 'center',
+            padding: '36px 20px',
+            background: 'rgba(6, 22, 25, 0.55)',
+            borderRadius: '16px',
+            border: '1px dashed rgba(136, 184, 186, 0.3)'
+          }}>
+            <Calendar size={36} color="#88b8ba" style={{ marginBottom: '12px', opacity: 0.8 }} />
+            <div style={{ fontSize: '16px', fontWeight: '800', color: '#f0f7f7' }}>
+              No Interviews Scheduled Yet for Your Account
+            </div>
+            <p style={{ color: '#88a9ab', fontSize: '13px', maxWidth: '520px', margin: '8px auto 16px', lineHeight: '1.5' }}>
+              Interviews created specifically for <strong>{user.full_name}</strong> (<code>{user.email}</code>) will appear here as soon as scheduled by an interviewer.
+            </p>
+            <div style={{ fontSize: '12px', color: '#c2dcdd', marginBottom: '20px' }}>
+              Your Candidate ID: <code style={{ color: '#ffffff', background: 'rgba(5, 21, 23, 0.8)', padding: '2px 8px', borderRadius: '4px' }}>{candidateId || user.id}</code>
+            </div>
+
+            {allInterviewsList.length > 0 && (
+              <div style={{ borderTop: '1px solid rgba(136, 184, 186, 0.15)', paddingTop: '16px', marginTop: '16px' }}>
+                <button
+                  type="button"
+                  onClick={() => setShowPracticeSessions(!showPracticeSessions)}
+                  className="glass-btn"
+                  style={{ fontSize: '12px', padding: '8px 16px', margin: '0 auto' }}
+                >
+                  <Sparkles size={13} color="#88b8ba" />
+                  <span>
+                    {showPracticeSessions ? 'Hide Practice Sessions' : `Explore Practice/Demo Sessions (${allInterviewsList.length})`}
+                  </span>
+                </button>
+              </div>
+            )}
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {upcomingInterviews.map((interview) => (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            {interviews.map((interview) => (
               <div
                 key={interview.id}
-                className="bg-slate-900/60 border border-slate-800 hover:border-slate-700 rounded-xl p-5 space-y-4 transition-all shadow-md"
+                className="glass-panel glass-card-interactive"
+                style={{
+                  background: 'rgba(11, 38, 42, 0.65)',
+                  borderRadius: '14px',
+                  padding: '18px 24px',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: '16px',
+                  border: '1px solid rgba(52, 211, 153, 0.35)',
+                  boxShadow: '0 4px 14px rgba(0, 0, 0, 0.25)'
+                }}
               >
-                <div className="flex items-start justify-between">
-                  <div>
-                    <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                <div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                    <h3 style={{ fontSize: '17px', fontWeight: '800', color: '#f0f7f7', margin: 0 }}>
+                      {interview.title}
+                    </h3>
+                    <span className="glass-pill pill-dark" style={{ background: 'rgba(16, 185, 129, 0.2)', color: '#6ee7b7', border: '1px solid rgba(52, 211, 153, 0.4)' }}>
+                      <span className="pulse-dot" style={{ background: '#10b981' }} />
+                      Scheduled For You
+                    </span>
+                    <span className="glass-pill pill-dark">
                       {interview.status}
                     </span>
-                    <h4 className="text-base font-bold text-white mt-2">{interview.title}</h4>
                   </div>
-                  <div className="h-8 w-8 rounded-lg bg-emerald-500/10 flex items-center justify-center text-emerald-400">
-                    <Video className="h-4 w-4" />
-                  </div>
-                </div>
 
-                <div className="space-y-1.5 text-xs text-slate-400">
-                  <div className="flex items-center space-x-2">
-                    <Clock className="h-3.5 w-3.5 text-slate-500" />
-                    <span>{new Date(interview.scheduled_datetime).toLocaleString()}</span>
+                  <div style={{ fontSize: '13px', color: '#c2dcdd', marginTop: '8px', display: 'flex', flexWrap: 'wrap', gap: '16px' }}>
+                    <span>Interviewer: <strong style={{ color: '#ffffff' }}>{interview.interviewer?.user?.full_name || 'Technical Interviewer'}</strong></span>
+                    <span>Duration: <strong style={{ color: '#ffffff' }}>{interview.duration_minutes} min</strong></span>
+                    <span>Room: <code style={{ color: '#ffffff', background: 'rgba(5, 21, 23, 0.8)', border: '1px solid rgba(136, 184, 186, 0.3)', padding: '2px 8px', borderRadius: '6px', fontWeight: '700', fontFamily: 'monospace' }}>{interview.meeting_room_id}</code></span>
                   </div>
-                  <div className="flex items-center space-x-2">
-                    <span className="text-slate-500">Duration:</span>
-                    <span>{interview.duration_minutes} Minutes</span>
-                  </div>
-                  {interview.interview_questions && interview.interview_questions.length > 0 && (
-                    <div className="text-[11px] text-slate-500 pt-1">
-                      {interview.interview_questions.length} Questions prepared for this session
+
+                  {interview.notes && (
+                    <div style={{ fontSize: '12px', color: '#88a9ab', marginTop: '6px', fontStyle: 'italic' }}>
+                      Note: {interview.notes}
                     </div>
                   )}
                 </div>
 
-                <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between">
-                  <span className="text-[11px] text-slate-500 font-mono">Room SB-{interview.id}</span>
+                <div style={{ display: 'flex', gap: '10px' }}>
                   <button
-                    onClick={() => onJoinRoom(interview)}
-                    className="inline-flex items-center space-x-2 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs px-4 py-2 rounded-lg shadow-sm shadow-emerald-600/30 transition-colors"
+                    type="button"
+                    onClick={() => onJoinInterview(interview)}
+                    className="glass-btn glass-btn-primary"
+                    style={{
+                      padding: '10px 20px',
+                      borderRadius: '10px',
+                      fontSize: '13px',
+                      fontWeight: '700'
+                    }}
                   >
-                    <Video className="h-3.5 w-3.5" />
-                    <span>Enter Interview Room</span>
+                    <Video size={15} />
+                    <span>Join Room</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onViewResults(interview)}
+                    className="glass-btn"
+                    style={{
+                      padding: '10px 18px',
+                      borderRadius: '10px',
+                      fontSize: '13px'
+                    }}
+                  >
+                    <FileText size={15} />
+                    <span>Transcripts</span>
                   </button>
                 </div>
               </div>
             ))}
           </div>
         )}
-      </div>
 
-      {/* Past Completed Interviews */}
-      {pastInterviews.length > 0 && (
-        <div className="space-y-4 pt-4 border-t border-slate-800">
-          <h3 className="text-lg font-bold text-white flex items-center space-x-2">
-            <FileText className="h-5 w-5 text-indigo-400" />
-            <span>Interview History & Transcripts</span>
-          </h3>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {pastInterviews.map((interview) => (
-              <div key={interview.id} className="bg-slate-900/40 border border-slate-800/80 rounded-xl p-4 flex items-center justify-between text-xs">
-                <div>
-                  <h4 className="font-semibold text-slate-200">{interview.title}</h4>
-                  <p className="text-slate-500 text-[11px] mt-0.5">{new Date(interview.scheduled_datetime).toLocaleDateString()} · Completed</p>
-                </div>
-                <button
-                  onClick={() => onViewTranscript(interview)}
-                  className="inline-flex items-center space-x-1.5 bg-slate-800 hover:bg-slate-700 text-indigo-300 border border-slate-700 px-3 py-1.5 rounded-lg transition-colors"
+        {/* Practice / Demo Sessions Drawer (Only shown when explicitly toggled by user) */}
+        {showPracticeSessions && allInterviewsList.length > 0 && (
+          <div style={{ marginTop: '24px', borderTop: '1px solid rgba(136, 184, 186, 0.2)', paddingTop: '20px' }}>
+            <div style={{ fontSize: '13px', fontWeight: '800', color: '#c5e2e3', marginBottom: '12px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <Sparkles size={15} color="#88b8ba" />
+              <span>Available Demo & Practice Sessions (for audio, speaker & camera test)</span>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              {allInterviewsList.map((interview) => (
+                <div
+                  key={`practice_${interview.id}`}
+                  className="glass-panel"
+                  style={{
+                    padding: '12px 18px',
+                    borderRadius: '10px',
+                    background: 'rgba(8, 28, 31, 0.5)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '12px',
+                    border: '1px solid rgba(136, 184, 186, 0.18)'
+                  }}
                 >
-                  <FileText className="h-3.5 w-3.5" />
-                  <span>View Transcript</span>
-                </button>
-              </div>
-            ))}
+                  <div>
+                    <div style={{ fontWeight: '700', color: '#f0f7f7', fontSize: '14px' }}>
+                      {interview.title}
+                    </div>
+                    <div style={{ fontSize: '11px', color: '#88a9ab', marginTop: '2px' }}>
+                      Room: <code>{interview.meeting_room_id}</code> • Candidate: {interview.candidate?.user?.email || interview.candidate_id}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onJoinInterview(interview)}
+                    className="glass-btn glass-btn-primary"
+                    style={{ padding: '6px 14px', fontSize: '12px' }}
+                  >
+                    <Video size={13} />
+                    <span>Practice in Room</span>
+                  </button>
+                </div>
+              ))}
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }
